@@ -22,7 +22,7 @@ import pandas as pd
 import torch
 from scipy.stats import norm, rankdata, spearmanr
 
-from src.config import DATA_DIR, FEATS, SEED
+from src.config import FEATS, SEED, data_file
 from .explore import CYC
 from .model import D, OUT, WorldModel, load_sessions, mixture_nll, train
 
@@ -32,7 +32,7 @@ ALL = sum(GROUPS.values(), [])
 
 def build():
     df = pd.read_parquet(OUT / "shots.parquet", columns=["stream", "session", "split", "ts", "gap_s"])
-    w = pd.read_csv(DATA_DIR / "external" / "weather" / "ulsan_2020_hourly.csv", parse_dates=["time"]).set_index("time")
+    w = pd.read_csv(data_file("external/weather/ulsan_2020_hourly.csv"), parse_dates=["time"]).set_index("time")
     hr = df["ts"].dt.floor("h")
     f = pd.DataFrame(index=df.index)
     f["dew"], f["rh"], f["temp"] = (w.reindex(hr)[c].to_numpy() for c in ("dew_point_2m", "relative_humidity_2m", "temperature_2m"))
@@ -154,7 +154,7 @@ def t2():
 def t3():
     sh = pd.read_parquet(OUT / "shots.parquet", columns=["stream", "ts", "y", "reason"])
     f = pd.read_parquet(OUT / "factors.parquet", columns=["dew", "rh"])
-    w = pd.read_csv(DATA_DIR / "external" / "weather" / "ulsan_2020_hourly.csv", parse_dates=["time"]).set_index("time")
+    w = pd.read_csv(data_file("external/weather/ulsan_2020_hourly.csv"), parse_dates=["time"]).set_index("time")
     d = sh[sh["y"].notna()].copy()
     d["dew_c"] = w.reindex(d["ts"].dt.floor("h"))["dew_point_2m"].to_numpy()
     d["rh_pct"] = w.reindex(d["ts"].dt.floor("h"))["relative_humidity_2m"].to_numpy()

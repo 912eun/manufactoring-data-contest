@@ -1,6 +1,6 @@
 """외부 참고: 가동 초기 안정화 길이 (KAMP '사출성형 예지보전 AI 데이터셋', 출처: KAMP/스마트제조혁신추진단)
 
-python -m analysis.external_startup   (데이터: <DATA_DIR>/external/kamp56/data/InjectionMolding_Raw_Data.csv, 커밋 안 함)
+python -m analysis.external_startup   (데이터: <DATA_DIR>/external/kamp56/data/InjectionMolding_Raw_Data.csv(.gz))
 라벨을 쓰지 않는다 (이 데이터의 PassOrFail은 통계 규칙으로 만든 것이라 사용하지 않음).
 
 정의 (2026-10-04, 결과 보기 전 고정)
@@ -16,7 +16,7 @@ python -m analysis.external_startup   (데이터: <DATA_DIR>/external/kamp56/dat
 import numpy as np
 import pandas as pd
 
-from src.config import DATA_DIR, OUT_DIR
+from src.config import OUT_DIR, data_file
 
 WIN, K, MIN_LOT, HORIZON = 20, 3.0, 1000, 1000
 EXT = {"temp": ["Barrel_Temp_Z1", "Barrel_Temp_Z2", "Barrel_Temp_Z3", "Barrel_Temp_Z4", "Hopper_Temp"],
@@ -64,7 +64,7 @@ def summary(df: pd.DataFrame, label: str) -> None:
 def main() -> None:
     out = OUT_DIR / "external"
     out.mkdir(parents=True, exist_ok=True)
-    d = pd.read_csv(DATA_DIR / "external" / "kamp56" / "data" / "InjectionMolding_Raw_Data.csv")
+    d = pd.read_csv(data_file("external/kamp56/data/InjectionMolding_Raw_Data.csv"))
     d["lot"] = (d["No_Shot"] == 0).cumsum()
     res = {c: resolution(d[c]) for cols in EXT.values() for c in cols}
     lots = [(k, g.reset_index(drop=True)) for k, g in d.groupby("lot") if len(g) >= MIN_LOT]
