@@ -31,7 +31,8 @@ CONTEST_FILES = {  # 대회 제공 파일 (원본을 파일별로 표준화한 �
     ("CN7", "unlabeled"): "moldset_unlabeled_cn7.csv",
     ("RG3", "unlabeled"): "moldset_unlabeled_rg3.csv",
 }
-EXPECTED = {"labeled_rows": 5230, "labeled_defects": 60, "provided_rows": 2393}
+# 라벨 = 대회 제공 라벨 파일이 가리키는 원본 행(제공 기간)만. 원본에만 있는 이후 기간은 외삽셋으로 분리.
+EXPECTED = {"labeled_rows": 2393, "labeled_defects": 42, "external_rows": 2837, "external_defects": 18}
 
 # ---------------------------------------------------------------- P5 평균 RPM 기록 배율
 # CN7 마지막 290대 기록 10-27 05:48, 첫 29대 기록 10-29 04:34 → 이 시점 이전 값은 ÷10
@@ -81,7 +82,7 @@ BACK_PRESSURE_NOTE = (
     "RG3 1.08~1.09)하므로 두 값을 그대로 입력에 쓰되, 차이·비율 파생 변수는 만들지 않는다."
 )
 
-# ---------------------------------------------------------------- 평가 분할 (docs/guide, docs/03_evaluation_report.md)
+# ---------------------------------------------------------------- 평가 분할 (docs/guide, docs/03_evaluation_design.md)
 SEED = 42
 BLOCK_GAP_MIN = 30          # 샷 간격이 이보다 길면 정지 후 재가동으로 보고 블록을 나눔
 # embargo: 블록 내부 lag 자기상관(outputs/splits/lag_autocorr.csv)을 근거로 정함.

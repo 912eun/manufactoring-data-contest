@@ -1,6 +1,6 @@
 # 제6회 K-인공지능 제조데이터 분석 경진대회: 사출 검사 우선순위
 
-사출이 끝난 CN7·RG3 샷 중 **어떤 것을 먼저 검사할지** 순위를 매기는 과제입니다. 이 레포에는 **전처리·평가 분할 코드와 문서**만 있고, 데이터는 올리지 않습니다(`.gitignore`).
+사출이 끝난 CN7·RG3 샷 중 **어떤 것을 먼저 검사할지** 순위를 매기는 과제입니다. 이 레포에는 **전처리·평가 분할·평가·병합데이터셋 코드와 문서**만 있고, 데이터는 올리지 않습니다(`.gitignore`).
 
 ## 실행
 
@@ -8,7 +8,9 @@
 pip install -r requirements.txt
 python run_preprocess.py   # 전처리 → outputs/data/
 python run_splits.py       # 평가 분할 3종 → outputs/splits/
-python run_eval.py         # 모델 7종 학습·평가 → outputs/eval/ (약 1분)
+python run_eval.py         # 모델 7종 보간 평가 + 외삽 확인 → outputs/eval/ (약 1분)
+python run_eval.py --drop-rpm   # Average_Screw_RPM 제외 입력으로 같은 평가 → outputs/eval_no_rpm/
+python build_merged.py     # (선택) 병합데이터셋: 대회 파일 + 원본 메타 열, 외삽셋 → outputs/merged/
 ```
 
 - **데이터 위치:** 환경변수 `MFG_DATA_DIR` → 레포 안 `dataset/` → 레포 옆 `../dataset/` 순서로 찾습니다.
@@ -25,13 +27,14 @@ python run_eval.py         # 모델 7종 학습·평가 → outputs/eval/ (약 1
 ```
 ├── run_preprocess.py      전처리 진입점
 ├── run_splits.py          평가 분할 진입점 (forward / block_out / group5, 누수 자기 검사)
-├── run_eval.py            평가 진입점 (분할 파일만 읽어 fold마다 학습·예측 → 지표 요약)
+├── run_eval.py            평가 진입점 (분할 파일만 읽어 fold마다 학습·예측 → 지표 요약, 외삽 확인)
+├── build_merged.py        병합데이터셋 생성 (단독 실행, src/ 미사용. 열 설명은 docs/06)
 ├── CLAUDE.md              Claude Code 작업 규칙 (평가 가이드 준수, 설계안 먼저 승인)
 ├── requirements.txt       실행 확인된 패키지 버전 (Python 3.13.5)
 ├── src/
 │   ├── config.py          경로·상수 (대상 설비, RPM 변경 시점, 세팅 지문, 입력 24열, 제외 열)
 │   ├── loading.py         원본 로딩(P1), 제공 라벨 판별, 대회 파일 ↔ 원본 재표준화 검증(P4)
-│   ├── cleaning.py        대상 한정·라벨(P2~P3), RPM 보정(P5), 제외 플래그(P6~P9), 점검(P10), 파생(P12), 샷 묶기(P13)
+│   ├── cleaning.py        대상 한정·라벨/외삽 분리(P2~P3), RPM 보정(P5), 제외 플래그(P6~P9), 점검(P10), 파생(P12), 샷 묶기(P13)
 │   ├── gate.py            운영용 입력 검문 input_gate (점수화 전에 학습 범위 밖 기록 거르기)
 │   ├── splits.py          샷 표(블록·사건·가동 초기), 분할 3종, assert_no_leak, fold 요약
 │   ├── models.py          기준선·모델 7종 (고정 하이퍼파라미터, 학습 fold 안 표준화). 새 모델은 MODELS에 추가
@@ -40,13 +43,22 @@ python run_eval.py         # 모델 7종 학습·평가 → outputs/eval/ (약 1
 ├── docs/
 │   ├── 01_preprocessing.md        전처리 단계 P1~P13, "세팅"이란, 저장 파일, 운영 검문
 │   ├── 02_data_audit.md           측정 단위·기록 형식 감사 (RPM ×10, 배압, 0값 행, 세팅 불일치)
-│   ├── 03_evaluation_report.md    새 분할(forward/block_out/group5)에서의 재평가 결과
-│   ├── 04_relative_features.md    _rz 수정 사항, 실험 결과(미채택 이유), 사용법
-│   ├── 05_methods_not_adopted.md  검토했으나 채택하지 않은 방법 4가지와 공통 결론
+│   ├── 03_evaluation_design.md    평가 설계: 보간(제공 기간)·외삽(10/27~11/06)·비라벨 구간, 분할, CN7 제약
+│   ├── 04_relative_features.md    _rz 수정 사항, 실험 결과(미채택 이유, 이전 구성 수치), 사용법
+│   ├── 05_methods_not_adopted.md  검토했으나 채택하지 않은 방법 4가지와 공통 결론 (이전 구성 수치)
+│   ├── 06_merged_dataset.md       병합데이터셋 파일·열 정의와 사용 시 주의점
 │   ├── guide/                     팀 합의 평가 설계 가이드와 평가지표 정의
-│   └── archive/                   이전 정리본 (2026-10-01, 일부 결론 변경됨)
-└── outputs/               실행 시 생성 (data/, data/set_aside/, splits/)
+│   └── archive/                   이전 정리본과 이전 구성(라벨 5,230행)의 평가 결과
+└── outputs/               실행 시 생성 (data/, data/set_aside/, splits/, eval/, eval_no_rpm/, merged/)
 ```
+
+## 데이터 구성
+
+| 구간 | 내용 | 용도 |
+|---|---|---|
+| 보간 | 대회 제공 라벨 파일에 원본을 붙인 것(제공 기간). 2,393행 / 1,197샷, 불량 샷 39 | 학습·분할 3종·모델 선택 |
+| 외삽 | 원본에만 있는 10/27~11/06. 2,837행 / 1,427샷, 불량 샷 13 | 최종 확인만. 이 점수로 아무것도 고르지 않음 |
+| 비라벨 | 대회 비라벨 파일(정제 후 20,803샷) | 오탐률·드리프트 점검, 비지도 학습 |
 
 ## 전처리 핵심 (자세한 내용: `docs/01_preprocessing.md`)
 
@@ -58,6 +70,7 @@ python run_eval.py         # 모델 7종 학습·평가 → outputs/eval/ (약 1
 | 품목명과 다른 금형 세팅(X1~X4 등) | 제외하고 `set_aside/`에 보관 |
 | 미라벨 안의 라벨 중복 샷 | 미라벨 사용 시 제외 |
 | 같은 샷의 LH/RH 2행 | 공정값이 같으므로 **샷 단위**로 묶음 |
+| 원본에만 있는 10/27~11/06 라벨 | 학습·분할에 넣지 않고 **외삽셋**으로 분리 (`external_*`) |
 
 ## 평가 분할 (`run_splits.py`)
 
@@ -67,7 +80,7 @@ python run_eval.py         # 모델 7종 학습·평가 → outputs/eval/ (약 1
 | block_out | 블록 하나를 빼고 나머지(미래 포함)로 학습 | 보조: 처음 보는 시기로 일반화되는가 |
 | group5 | 샷 단위 5겹 | 상한 진단. 단독으로 보고하지 않음 |
 
-블록 = 30분 넘게 멈춘 뒤 다시 가동한 구간. 결과: 샷 2,624개(불량 52, 사건 28). fold별 평가 가능 여부는 `outputs/splits/fold_summary.csv`에 있습니다.
+분할은 보간 구간 안에서만 만듭니다. 블록 = 30분 넘게 멈춘 뒤 다시 가동한 구간. 결과: 보간 샷 1,197개(불량 39, 사건 24), 외삽 샷 1,427개(불량 13, 사건 4)는 `external_shots.csv`로 따로 저장. fold별 평가 가능 여부는 `outputs/splits/fold_summary.csv`에 있습니다. **CN7은 보간 블록이 2개(불량은 10/16에만)라 지도학습 재현율을 보간에서 잴 수 없습니다** — `docs/03_evaluation_design.md` 3절.
 
 ## 새 모델을 비교하려면
 
@@ -87,5 +100,5 @@ summary = M.summarize(fold_df, preds)   # Recall@10/20/50%, 95% CI, 사건 Recal
 ## 아직 올리지 않은 것
 
 - 베이지안 모델 비교, 로트 단위 ERR 평가(로트 기록 누락으로 분모를 믿기 어려움)
-- 오늘 실험 스크립트(가동 초기 규칙, `_rz`, 견고성, 50샷 묶음, 순열 검정). 결과는 `docs/03~05`에 있습니다.
+- 오늘 실험 스크립트(가동 초기 규칙, `_rz`, 견고성, 50샷 묶음, 순열 검정). 결과(이전 구성)는 `docs/04~05`, `docs/archive/`에 있습니다.
 - EDA·모델 비교 노트북 (`eda/*.ipynb`)
