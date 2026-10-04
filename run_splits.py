@@ -1,27 +1,23 @@
-"""평가 분할 생성 진입점: python run_splits.py [--scope provided|all]
+"""평가 분할 생성 진입점: python run_splits.py
 
-주 결과는 --scope provided(기본, 대회 제공 라벨만) → outputs/splits/. all은 추가 라벨 포함 → outputs/splits_all/.
-
-라벨 샷 표(블록·사건·가동 초기 표시)와 분할(forward / forward_all / block_out / group5)을 outputs/splits/에 만든다.
+보간(제공 기간) 라벨 샷 표(블록·사건·가동 초기 표시)와 분할(forward / forward_all / block_out / group5)을 outputs/splits/에 만든다.
+외삽셋(10/27~11/06) 샷 표는 external_shots.csv로 따로 저장한다. 외삽셋은 분할에 넣지 않는다(최종 확인용).
 모든 fold는 assert_no_leak(쌍·이웃·미래 누수 검사)를 통과해야 저장된다. 모델 코드는 이 CSV만 읽는다.
 forward_all(설계 B): 비지도 모델 주 평가. 미라벨 학습 한계 시각은 unlabeled_cutoffs.csv.
 """
 import numpy as np
 import pandas as pd
 
-from src.cleaning import load_labeled_rows
-from src.config import EMBARGO, OUT_DIR, scope_arg, split_dir
+from src.cleaning import load_external_rows, load_labeled_rows
+from src.config import EMBARGO, OUT_DIR, split_dir
 from src.splits import (assert_no_leak, build_shots, fold_summary, lag_autocorr, make_block_out,
                         make_forward, make_forward_all, make_group5, unlabeled_cutoffs, unlabeled_duplicates)
 
 
 def main() -> None:
-    scope = scope_arg()
-    out = split_dir(scope)
+    out = split_dir()
     out.mkdir(parents=True, exist_ok=True)
     rows = load_labeled_rows()
-    if scope == "provided":
-        rows = rows[rows["label_source"] == "provided"].reset_index(drop=True)
     shots = build_shots(rows)
     lag_autocorr(rows, shots).to_csv(out / "lag_autocorr.csv", index=False)
 
@@ -46,12 +42,16 @@ def main() -> None:
     shots.to_csv(out / "shots.csv", index=False)
     cuts = pd.concat(all_cut, ignore_index=True)
     cuts.to_csv(out / "unlabeled_cutoffs.csv", index=False)
+    ext = build_shots(load_external_rows(), interval="extrapolation")
+    ext.to_csv(out / "external_shots.csv", index=False)
     dup = unlabeled_duplicates(rows)
     dup.to_csv(out / "unlabeled_exclude.csv", index=False)
 
     ex = shots[shots["eval_exclude"]]
     print(f"평가 제외(초기허용불량) 샷: {len(ex)}  {ex.groupby('product').size().to_dict()}")
     print(f"shots: {len(shots)}  (불량 샷 {shots['y'].sum()}, 사건 {shots['event_id'].replace('', np.nan).nunique()})")
+    print(f"외삽 shots: {len(ext)}  (불량 샷 {ext['y'].sum()}, 사건 {ext['event_id'].replace('', np.nan).nunique()}) "
+          "→ external_shots.csv")
     print(f"미라벨 중 라벨 샷 중복: {len(dup)}행 → unlabeled_exclude.csv")
     print(summary.to_string(index=False))
     print(cuts.to_string(index=False))

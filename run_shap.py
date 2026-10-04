@@ -20,7 +20,7 @@ from src.models import Prep
 
 
 def main() -> None:
-    shots = load_shots("provided")
+    shots = load_shots()
     unl = pd.read_parquet(OUT_DIR / "data" / "unlabeled_shots.parquet")
     unl = unl[~unl.set_index(["product", "ts"]).index.isin(shots.set_index(["product", "ts"]).index)]
     cut = pd.read_csv(split_dir() / "unlabeled_cutoffs.csv", parse_dates=["t0", "unl_cutoff"])

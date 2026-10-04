@@ -1,6 +1,8 @@
 # 제공 데이터 기준 평가 결과 (2026-10-04)
 
-**이 문서가 주 결과입니다.** `03_evaluation_report.md`의 CN7 결론("신호 있음")은 추가 라벨의 한 사건에 기댄 것이어서 여기서 다시 정리합니다.
+> **2026-10-04 팀 합의 이후:** 추가 라벨(10/27~11/06)은 외삽셋으로 분리됐고(`03_evaluation_design.md`), `--scope all` 옵션은 없어졌습니다. 아래 "추가 라벨 포함" 수치는 그 전 구성에서 낸 기록입니다.
+
+제공 데이터 기준 결과입니다. 이전 구성 보고서(`archive/03_evaluation_report_5230행.md`)의 CN7 결론("신호 있음")은 추가 라벨의 한 사건에 기댄 것이어서 여기서 다시 정리합니다.
 
 재현:
 
@@ -8,7 +10,6 @@
 python run_splits.py                 # 제공 라벨만 → outputs/splits/
 python run_eval.py                   # 지도학습 7종 (보조) → outputs/eval/
 python run_eval_unlabeled.py         # 비지도 주 평가 (설계 B) → outputs/eval/unlabeled/
-# 추가 라벨 포함(보조): 세 명령 모두 --scope all → outputs/splits_all/, outputs/eval_all/
 ```
 
 ## 왜 바꿨나
@@ -62,7 +63,7 @@ python run_eval_unlabeled.py         # 비지도 주 평가 (설계 B) → outpu
 - CN7은 지도학습을 미래 정보 없이 평가할 방법이 없습니다. group5만 높은 것은 시기 누수 신호입니다(가이드 §2). 단독으로 보고하지 않습니다.
 - CN7 block_out speed_rule(p 0.01)은 미래 블록(10/20 양품)을 정상 기준으로 쓴 결과입니다. 같은 모델을 과거 미라벨로 학습한 forward_all에서는 0.11입니다.
 
-### 보조: 추가 라벨 포함 (`--scope all`)
+### 보조: 추가 라벨 포함 (이전 구성 기록, 지금은 외삽셋)
 
 | 제품 | 결과 |
 |---|---|

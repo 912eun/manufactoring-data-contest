@@ -1,4 +1,4 @@
-"""시기 불변 변수 실험 (A) + 점수의 시기 예측력 진단 (B): python run_eval_invariant.py [--scope provided|all]
+"""시기 불변 변수 실험 (A) + 점수의 시기 예측력 진단 (B): python run_eval_invariant.py
 
 forward_all에서 iforest_B(24개 변수)와 iforest_B_inv(학습 데이터에서 블록 간 분산 비율 η² < 0.5인 변수만)를 비교한다.
 η²는 fold마다 학습 데이터의 정상 샷(라벨 양품 + cutoff 이전 미라벨)으로만 계산하며 라벨은 쓰지 않는다.
@@ -14,24 +14,23 @@ import pandas as pd
 
 from run_eval import load_shots, run_folds
 from src import metrics as M
-from src.config import BLOCK_GAP_MIN, FEATS, OUT_DIR, eval_dir, scope_arg, split_dir
+from src.config import BLOCK_GAP_MIN, FEATS, OUT_DIR, eval_dir, split_dir
 from src.models import fit_iforest, with_invariant, with_period_log, with_unlabeled
 
 THRESHOLD = 0.5
 
 
 def main() -> None:
-    scope = scope_arg()
-    shots = load_shots(scope)
+    shots = load_shots()
     unl = pd.read_parquet(OUT_DIR / "data" / "unlabeled_shots.parquet")
     unl = unl[~unl.set_index(["product", "ts"]).index.isin(shots.set_index(["product", "ts"]).index)]
-    cut = pd.read_csv(split_dir(scope) / "unlabeled_cutoffs.csv", parse_dates=["t0", "unl_cutoff"])
+    cut = pd.read_csv(split_dir() / "unlabeled_cutoffs.csv", parse_dates=["t0", "unl_cutoff"])
     log_base, log_inv = [], []
     models = {
         "iforest_B": (with_unlabeled(with_period_log(fit_iforest, BLOCK_GAP_MIN, log_base), unl, cut), False),
         "iforest_B_inv": (with_unlabeled(with_invariant(fit_iforest, THRESHOLD, BLOCK_GAP_MIN, log_inv), unl, cut), False),
     }
-    fold_df, preds, _ = run_folds(shots, unl, models, splits=("forward_all",), scope=scope)
+    fold_df, preds, _ = run_folds(shots, unl, models=models, splits=("forward_all",))
     summary = M.summarize(fold_df, preds, perm_splits=("forward_all",))
     lb = pd.DataFrame(log_base).assign(model="iforest_B")
     li = pd.DataFrame(log_inv).assign(model="iforest_B_inv")
@@ -39,7 +38,7 @@ def main() -> None:
     li["n_keep"] = li["keep"].map(len)
     li["keep"] = li["keep"].map(lambda k: ";".join(k))
     fold_log = pd.concat([lb, li.drop(columns="eta")], ignore_index=True)
-    out = eval_dir(scope) / "invariant"
+    out = eval_dir() / "invariant"
     out.mkdir(parents=True, exist_ok=True)
     preds.to_csv(out / "predictions.csv", index=False)
     fold_df.to_csv(out / "fold_metrics.csv", index=False)

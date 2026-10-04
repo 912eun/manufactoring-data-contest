@@ -1,4 +1,4 @@
-"""팀원 오토인코더(AE) 주 설정 재구현 + 우리 평가 틀로 점검: python run_eval_ae.py [--scope provided|all]
+"""팀원 오토인코더(AE) 주 설정 재구현 + 우리 평가 틀로 점검: python run_eval_ae.py
 
 팀원 문서의 주 설정을 그대로 옮겼다 (튜닝 없음). 문서에 없는 세부는 2026-10-04 실행 전에 아래처럼 고정.
   입력      : 사이클 채널 13개 (24개 중 온도 9개·Clamp_Open_Position·Average_Screw_RPM 제외)
@@ -25,7 +25,7 @@ from sklearn.preprocessing import StandardScaler
 from run_eval import load_shots, run_folds
 from src import metrics as M
 from src.cleaning import load_labeled_rows
-from src.config import BLOCK_GAP_MIN, FEATS, OUT_DIR, SEED, eval_dir, scope_arg, split_dir
+from src.config import BLOCK_GAP_MIN, FEATS, OUT_DIR, SEED, eval_dir, split_dir
 
 TEMPS = [c for c in FEATS if "Temperature" in c]
 CYCLE = [c for c in FEATS if c not in TEMPS + ["Clamp_Open_Position", "Average_Screw_RPM"]]
@@ -73,11 +73,10 @@ def build(kind: str, prod: str, unl: pd.DataFrame, stream: pd.DataFrame, cutoff:
 
 
 def main() -> None:
-    scope = scope_arg()
-    shots = load_shots(scope)
+    shots = load_shots()
     unl = pd.read_parquet(OUT_DIR / "data" / "unlabeled_shots.parquet")
     unl = unl[~unl.set_index(["product", "ts"]).index.isin(shots.set_index(["product", "ts"]).index)]
-    cut = pd.read_csv(split_dir(scope) / "unlabeled_cutoffs.csv", parse_dates=["t0", "unl_cutoff"])
+    cut = pd.read_csv(split_dir() / "unlabeled_cutoffs.csv", parse_dates=["t0", "unl_cutoff"])
     stream = pd.concat([unl[["product", "ts"] + FEATS], shots[["product", "ts"] + FEATS]], ignore_index=True)
     built = {}
     for kind in ("ae", "iforest"):
@@ -92,13 +91,13 @@ def main() -> None:
         return fit
 
     models = {f"{k}_adapt": (make_fit(k), False) for k in ("ae", "iforest")}
-    fold_df, preds, _ = run_folds(shots, unl, models, splits=("forward_all",), scope=scope)
+    fold_df, preds, _ = run_folds(shots, unl, models=models, splits=("forward_all",))
     summary = M.summarize(fold_df, preds, perm_splits=("forward_all",))
 
     # 경보 지표: forward_all 평가 샷만, 불량 유형별
     reason = (load_labeled_rows().query("y == 1").groupby(["product", "ts"])["Reason"]
               .agg(lambda r: "+".join(sorted(set(r)))).rename("reason"))
-    test_ids = pd.concat([pd.read_csv(split_dir(scope) / f"splits_{p}.csv").query("split == 'forward_all' and role == 'test'")
+    test_ids = pd.concat([pd.read_csv(split_dir() / f"splits_{p}.csv").query("split == 'forward_all' and role == 'test'")
                           for p in ("CN7", "RG3")])["shot_id"]
     te = shots[shots["shot_id"].isin(test_ids)][["product", "ts", "y", "block_id"]].merge(reason, on=["product", "ts"], how="left")
     al = pd.concat(built.values()).merge(te, on=["product", "ts"])
@@ -112,7 +111,7 @@ def main() -> None:
             row[f"warned[{r}]"] = f"{int(b['warn'].sum())}/{len(b)}"
         rows.append(row)
     alarm_df = pd.DataFrame(rows)
-    out = eval_dir(scope) / "ae"
+    out = eval_dir() / "ae"
     out.mkdir(parents=True, exist_ok=True)
     preds.to_csv(out / "predictions.csv", index=False)
     summary.to_csv(out / "summary.csv", index=False)

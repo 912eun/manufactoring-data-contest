@@ -11,7 +11,7 @@
   관문      : 제품(품명에서 LH/RH 제거)을 통째로 빼고 학습 → 그 제품 로트 예측.
               제품 안 Spearman ρ(예측, 불량률)의 평균 > 0 이고, 제품 안 불량률 순열(2,000회) p < 0.05면 통과
   시간 교란 점검: 제품 안 ρ(예측, 로트 날짜)도 같이 보고
-2차 (관문 통과 시, 2026-10-04 결과 보기 전 고정): python run_transfer.py --apply [--scope provided|all]
+2차 (관문 통과 시, 2026-10-04 결과 보기 전 고정): python run_transfer.py --apply
   학습    : 관문 대상 로트 중 품명이 CN7·RG3로 시작하는 제품은 모두 뺌 (다른 사출기의 같은 품목 포함)
   적용    : CN7·RG3 샷마다 '현재 샷 포함 직전 50샷' 창(라벨 샷 + 미라벨 샷, 공정값만 사용)의 같은 특징 → 예측 불량률
   표준화  : fold별 unlabeled_cutoffs의 cutoff 이전 미라벨 샷의 중앙값·MAD
@@ -140,21 +140,21 @@ def make_fit(model, cols, stream: pd.DataFrame, unl: pd.DataFrame, cutoffs: pd.D
     return fit
 
 
-def apply(scope: str) -> None:
+def apply() -> None:
     from run_eval import load_shots, run_folds
     from src import metrics as M
     from src.config import eval_dir, split_dir
     lots = pd.read_csv(OUT_DIR / "transfer" / "lot_features.csv")
     model, cols = train_general(lots)
-    shots = load_shots(scope)
+    shots = load_shots()
     unl = pd.read_parquet(OUT_DIR / "data" / "unlabeled_shots.parquet")
     unl = unl[~unl.set_index(["product", "ts"]).index.isin(shots.set_index(["product", "ts"]).index)]
     stream = pd.concat([unl[["product", "ts"] + FEATS], shots[["product", "ts"] + FEATS]], ignore_index=True)
-    cut = pd.read_csv(split_dir(scope) / "unlabeled_cutoffs.csv", parse_dates=["t0", "unl_cutoff"])
+    cut = pd.read_csv(split_dir() / "unlabeled_cutoffs.csv", parse_dates=["t0", "unl_cutoff"])
     models = {"transfer_general": (make_fit(model, cols, stream, unl, cut), False)}
-    fold_df, preds, _ = run_folds(shots, unl, models, splits=("forward_all",), scope=scope)
+    fold_df, preds, _ = run_folds(shots, unl, models=models, splits=("forward_all",))
     summary = M.summarize(fold_df, preds, perm_splits=("forward_all",))
-    out = eval_dir(scope) / "transfer"
+    out = eval_dir() / "transfer"
     out.mkdir(parents=True, exist_ok=True)
     preds.to_csv(out / "predictions.csv", index=False)
     summary.to_csv(out / "summary.csv", index=False)
@@ -167,6 +167,6 @@ def apply(scope: str) -> None:
 if __name__ == "__main__":
     import sys
     if "--apply" in sys.argv:
-        apply("all" if "all" in sys.argv else "provided")
+        apply()
     else:
         main()

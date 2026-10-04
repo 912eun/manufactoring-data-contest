@@ -63,7 +63,7 @@ def our_streams() -> pd.DataFrame:
     s["equip"], s["zpat"] = OURS_EQUIP, "0" * len(FEATS)
     s["stream"] = "OURS / " + s["product"]
     s["lot"] = s["lots"].str.split(";").str[0]
-    return s[["equip", "product", "zpat", "ts", "stream", "lot", "y", "reason", "label_source"] + FEATS]
+    return s[["equip", "product", "zpat", "ts", "stream", "lot", "y", "reason"] + FEATS]
 
 
 def main() -> None:

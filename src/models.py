@@ -8,7 +8,7 @@
   LR        : C=1, 클래스 가중 없음
   RF        : n_estimators=200, min_samples_leaf=5
   IF        : n_estimators=200, 학습 fold의 양품 샷만
-  군집      : MiniBatchKMeans K=8, 원핫 + 8개 중심까지의 거리 (K·seed 견고성은 docs/03 참고)
+  군집      : MiniBatchKMeans K=8, 원핫 + 8개 중심까지의 거리 (K·seed 견고성은 docs/archive/03_evaluation_report_5230행.md 참고, 이전 구성 기준)
   CatBoost  : depth=4, iterations=300, lr=0.05, l2=10, Ordered
   공통      : seed=42
 """

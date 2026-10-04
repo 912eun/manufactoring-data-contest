@@ -1,4 +1,4 @@
-"""설계 B 평가: python run_eval_unlabeled.py [--scope provided|all]   (먼저 run_preprocess.py, run_splits.py, run_eval.py 실행)
+"""설계 B 평가: python run_eval_unlabeled.py   (먼저 run_preprocess.py, run_splits.py, run_eval.py 실행)
 
 비지도 모델(speed_rule, iforest)의 정상 기준을 '라벨 양품 + 평가 블록 이전 미라벨 전체(embargo 적용)'로 학습하고,
 forward_all 분할(블록 0 포함 모든 라벨 블록)에서 평가한다. 지도학습 모델은 run_eval.py 결과(forward/block_out/group5)가 보조 평가.
@@ -15,20 +15,19 @@ import pandas as pd
 
 from run_eval import load_shots, run_folds
 from src import metrics as M
-from src.config import OUT_DIR, eval_dir, scope_arg, split_dir
+from src.config import OUT_DIR, eval_dir, split_dir
 from src.models import MODELS, with_unlabeled
 
 
 def main() -> None:
-    scope = scope_arg()
-    shots = load_shots(scope)
+    shots = load_shots()
     unl = pd.read_parquet(OUT_DIR / "data" / "unlabeled_shots.parquet")
     unl = unl[~unl.set_index(["product", "ts"]).index.isin(shots.set_index(["product", "ts"]).index)]
-    cut = pd.read_csv(split_dir(scope) / "unlabeled_cutoffs.csv", parse_dates=["t0", "unl_cutoff"])
+    cut = pd.read_csv(split_dir() / "unlabeled_cutoffs.csv", parse_dates=["t0", "unl_cutoff"])
     models = {f"{n}_B": (with_unlabeled(MODELS[n][0], unl, cut), False) for n in ("speed_rule", "iforest")}
-    fold_df, preds, prod_df = run_folds(shots, unl, models, splits=("forward_all",), scope=scope)
+    fold_df, preds, prod_df = run_folds(shots, unl, models=models, splits=("forward_all",))
     summary = M.summarize(fold_df, preds, perm_splits=("forward_all",))
-    out = eval_dir(scope) / "unlabeled"
+    out = eval_dir() / "unlabeled"
     out.mkdir(parents=True, exist_ok=True)
     preds.to_csv(out / "predictions.csv", index=False)
     fold_df.to_csv(out / "fold_metrics.csv", index=False)

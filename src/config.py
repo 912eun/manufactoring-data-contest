@@ -21,24 +21,12 @@ DATA_DIR = _data_dir()
 OUT_DIR = REPO / "outputs"
 
 
-# 라벨 범위 (2026-10-04 결정): 주 결과는 대회 제공 라벨(provided)만. 추가 라벨(KAMP 원본) 포함은 보조(all).
-#   미라벨은 두 범위 모두 같다 (사용하는 미라벨 샷은 전부 대회 제공 미라벨 파일 안에 있음).
-LABEL_SCOPES = ("provided", "all")
+def split_dir():
+    return OUT_DIR / "splits"
 
 
-def split_dir(scope: str = "provided"):
-    return OUT_DIR / ("splits" if scope == "provided" else f"splits_{scope}")
-
-
-def eval_dir(scope: str = "provided"):
-    return OUT_DIR / ("eval" if scope == "provided" else f"eval_{scope}")
-
-
-def scope_arg() -> str:
-    import argparse
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--scope", choices=LABEL_SCOPES, default="provided")
-    return ap.parse_args().scope
+def eval_dir():
+    return OUT_DIR / "eval"
 
 # ---------------------------------------------------------------- 대상
 EQUIP = "650톤-우진2호기"
@@ -51,7 +39,8 @@ CONTEST_FILES = {  # 대회 제공 파일 (원본을 파일별로 표준화한 �
     ("CN7", "unlabeled"): "moldset_unlabeled_cn7.csv",
     ("RG3", "unlabeled"): "moldset_unlabeled_rg3.csv",
 }
-EXPECTED = {"labeled_rows": 5230, "labeled_defects": 60, "provided_rows": 2393}
+# 라벨 = 대회 제공 라벨 파일이 가리키는 원본 행(제공 기간)만. 원본에만 있는 이후 기간은 외삽셋으로 분리.
+EXPECTED = {"labeled_rows": 2393, "labeled_defects": 42, "external_rows": 2837, "external_defects": 18}
 
 # ---------------------------------------------------------------- P5 평균 RPM 기록 배율
 # CN7 마지막 290대 기록 10-27 05:48, 첫 29대 기록 10-29 04:34 → 이 시점 이전 값은 ÷10
@@ -101,7 +90,7 @@ BACK_PRESSURE_NOTE = (
     "RG3 1.08~1.09)하므로 두 값을 그대로 입력에 쓰되, 차이·비율 파생 변수는 만들지 않는다."
 )
 
-# ---------------------------------------------------------------- 평가 분할 (docs/guide, docs/03_evaluation_report.md)
+# ---------------------------------------------------------------- 평가 분할 (docs/guide, docs/03_evaluation_design.md)
 SEED = 42
 BLOCK_GAP_MIN = 30          # 샷 간격이 이보다 길면 정지 후 재가동으로 보고 블록을 나눔
 # embargo: 블록 내부 lag 자기상관(outputs/splits/lag_autocorr.csv)을 근거로 정함.
@@ -110,7 +99,7 @@ BLOCK_GAP_MIN = 30          # 샷 간격이 이보다 길면 정지 후 재가�
 EMBARGO = {"CN7": 5, "RG3": 20}
 MIN_TEST_SHOTS = 20         # 이보다 작은 블록은 평가 fold로 쓰지 않음 (판정보류, 학습에는 사용)
 STARTUP_SHOTS = 20          # 블록 시작 후 이 샷 수까지는 가동 초기 플래그 (제외하지 않고 별도 집계용)
-# 평가 불량에서 뺄 불량 사유. 초기허용불량(CN7 10/27, 추가 라벨에만 있음)의 뜻이 미확인이라 기본은 제외 없음.
+# 평가 불량에서 뺄 불량 사유. 초기허용불량(CN7 10/27, 외삽셋에만 있음)의 뜻이 미확인이라 기본은 제외 없음.
 #   해당 샷은 shots.csv에 eval_exclude로 표시하고 분할(학습·평가)에서 뺀다. order_idx는 유지해 embargo 계산은 그대로.
 EVAL_EXCLUDE_REASONS: tuple = ()  # 비교용으로 ("초기허용불량",). 제공 라벨에는 해당 샷이 없음
 EVENT_GAP = 3               # 같은 블록에서 불량 샷 간격이 이 값 이하면 같은 사건으로 묶음
