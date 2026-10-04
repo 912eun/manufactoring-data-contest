@@ -3,12 +3,12 @@ import numpy as np
 import pandas as pd
 from sklearn.preprocessing import StandardScaler
 
-from .config import CONTEST_FILES, DATA_DIR, FEATS, STRING_COLUMNS
+from .config import CONTEST_FILES, FEATS, STRING_COLUMNS, data_file
 
 
 def read_raw(filename: str) -> pd.DataFrame:
     """P1: 식별자 앞자리 0, Reason의 문자열 'None'을 보존해서 읽고 완전 중복 행을 제거한다."""
-    df = pd.read_csv(DATA_DIR / filename, low_memory=False,
+    df = pd.read_csv(data_file(filename), low_memory=False,
                      dtype={c: "string" for c in STRING_COLUMNS},
                      keep_default_na=False, na_values=[""])
     return df.drop_duplicates()
