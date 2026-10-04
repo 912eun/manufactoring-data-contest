@@ -34,16 +34,21 @@ def check_gate(lab: pd.DataFrame, unl: pd.DataFrame) -> None:
         assert (g["gate"].eq("score") == (df["setting_ok"] & ~df["invalid_cycle"])).all(), "검문과 전처리 판정이 다름"
 
 
+def _write(df: pd.DataFrame, path) -> None:
+    """parquet(분석용)과 csv(공유용, 엑셀 한글 호환 utf-8-sig)를 같이 저장."""
+    df.to_parquet(path.with_suffix(".parquet"), index=False)
+    df.to_csv(path.with_suffix(".csv"), index=False, encoding="utf-8-sig")
+
+
 def save(lab: pd.DataFrame, unl: pd.DataFrame) -> pd.DataFrame:
     out = OUT_DIR / "data"
     (out / "set_aside").mkdir(parents=True, exist_ok=True)
-    lab.to_parquet(out / "labeled_rows.parquet", index=False)
-    to_shots(lab).to_parquet(out / "labeled_shots.parquet", index=False)
-    to_shots(unl[unl["usable"]]).to_parquet(out / "unlabeled_shots.parquet", index=False)
+    _write(lab, out / "labeled_rows")
+    _write(to_shots(lab), out / "labeled_shots")
+    _write(to_shots(unl[unl["usable"]]), out / "unlabeled_shots")
     both = pd.concat([lab.assign(source="labeled"), unl.assign(source="unlabeled")], ignore_index=True)
-    both[~both["setting_ok"] & ~both["second_stream"]].to_parquet(
-        out / "set_aside" / "foreign_setting_rows.parquet", index=False)
-    both[both["second_stream"]].to_parquet(out / "set_aside" / "second_stream_rows.parquet", index=False)
+    _write(both[~both["setting_ok"] & ~both["second_stream"]], out / "set_aside" / "foreign_setting_rows")
+    _write(both[both["second_stream"]], out / "set_aside" / "second_stream_rows")
     return pd.crosstab([both["source"], both["product"]], both["setting"])
 
 

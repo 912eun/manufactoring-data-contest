@@ -16,7 +16,7 @@ python run_splits.py       # 평가 분할 3종 → outputs/splits/
   - 대회 파일과 원본의 연결을 검증합니다.
   - 단계별로 행을 제외하고, 그 수를 출력합니다.
   - 운영 검문 규칙과 전처리 판정이 같은지 확인합니다.
-  - 결과를 `outputs/data/`에 저장합니다.
+  - 결과를 `outputs/data/`에 parquet와 csv(엑셀 한글 호환)로 저장합니다.
 - 규칙이 데이터와 어긋나면 `assert`로 중단됩니다.
 
 ## 구조
@@ -38,6 +38,7 @@ python run_splits.py       # 평가 분할 3종 → outputs/splits/
 │   ├── 02_data_audit.md           측정 단위·기록 형식 감사 (RPM ×10, 배압, 0값 행, 세팅 불일치)
 │   ├── 03_evaluation_report.md    새 분할(forward/block_out/group5)에서의 재평가 결과
 │   ├── 04_relative_features.md    _rz 수정 사항, 실험 결과(미채택 이유), 사용법
+│   ├── 05_methods_not_adopted.md  검토했으나 채택하지 않은 방법 4가지와 공통 결론
 │   ├── guide/                     팀 합의 평가 설계 가이드와 평가지표 정의
 │   └── archive/                   이전 정리본 (2026-10-01, 일부 결론 변경됨)
 └── outputs/               실행 시 생성 (data/, data/set_aside/, splits/)
