@@ -32,7 +32,8 @@ python run_splits.py       # 평가 분할 3종 → outputs/splits/
 │   ├── cleaning.py        대상 한정·라벨(P2~P3), RPM 보정(P5), 제외 플래그(P6~P9), 점검(P10), 파생(P12), 샷 묶기(P13)
 │   ├── gate.py            운영용 입력 검문 input_gate (점수화 전에 학습 범위 밖 기록 거르기)
 │   ├── splits.py          샷 표(블록·사건·가동 초기), 분할 3종, assert_no_leak, fold 요약
-│   └── features.py        상대 특징 rolling_rz (팀원 _rz 수정본, 기본 입력에는 미포함)
+│   ├── features.py        상대 특징 rolling_rz (팀원 _rz 수정본, 기본 입력에는 미포함)
+│   └── metrics.py         평가 지표: Recall@k(동점 기대값), Wilson CI, 사건 Recall, Lift, AP/AUROC, 원형 순열 p, 불량률 보정 Precision
 ├── docs/
 │   ├── 01_preprocessing.md        전처리 단계 P1~P13, "세팅"이란, 저장 파일, 운영 검문
 │   ├── 02_data_audit.md           측정 단위·기록 형식 감사 (RPM ×10, 배압, 0값 행, 세팅 불일치)
@@ -67,5 +68,14 @@ python run_splits.py       # 평가 분할 3종 → outputs/splits/
 
 ## 아직 올리지 않은 것
 
-- 재평가 코드(`run_eval.py`): 미완성 항목이 남아 있습니다(Precision 불량률 보정, 베이지안 모델 비교, 로트 평가 분모 문제). 현재 결과는 `docs/03_evaluation_report.md`에 있습니다.
+- 재평가 실행 코드(`run_eval.py`: 모델 정의와 fold 루프). 지표 계산은 `src/metrics.py`로 올렸고, 남은 미완성 항목은 베이지안 모델 비교와 로트 평가 분모 문제입니다. 현재 결과는 `docs/03_evaluation_report.md`에 있습니다.
+
+## 지표 사용 예 (`src/metrics.py`)
+
+```python
+from src import metrics as M
+# preds: 한 행 = (fold, 샷). 열: product, split, model, fold, order_idx, y, score, event_id
+fold_df = pd.DataFrame([{**key, **M.fold_metrics(g)} for key, g in ...])   # fold별
+summary = M.summarize(fold_df, preds)   # Recall@10/20/50%, 95% CI, 사건 Recall, Lift, AP, AUROC, 순열 p
+```
 - EDA·모델 비교 노트북 (`eda/*.ipynb`)
