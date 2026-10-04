@@ -78,6 +78,12 @@ def default_data_dir() -> Path | None:
     return None
 
 
+def _gz(path: Path) -> Path:
+    """원본이 없으면 레포에 올린 압축본(.gz)을 쓴다 (GitHub 100MB 제한)."""
+    gz = path.with_name(path.name + ".gz")
+    return gz if not path.exists() and gz.exists() else path
+
+
 def read_original(data: Path) -> pd.DataFrame:
     """KAMP 원본 labeled_data.csv. orig_row = 파일 행 위치(0부터)."""
     o = pd.read_csv(data / "labeled_data.csv", encoding="latin1", dtype={"_id": str})
@@ -95,7 +101,7 @@ def read_unlabeled_original(data: Path) -> pd.DataFrame:
     """KAMP 원본 unlabeled_data.csv. 인덱스(첫 열) = 대회 비라벨 파일의 인덱스."""
     cols = {"Unnamed: 0", "TimeStamp", "PART_NAME", "EQUIP_NAME", "PART_FACT_PLAN_DATE", "PART_FACT_SERIAL",
             "ERR_FACT_QTY", "Clamp_Open_Position", "Injection_Time", *ZERO_BLOCK, *ZERO_COLS}
-    u = pd.read_csv(data / "unlabeled_data.csv", encoding="latin1", low_memory=False, usecols=lambda c: c in cols)
+    u = pd.read_csv(_gz(data / "unlabeled_data.csv"), encoding="latin1", low_memory=False, usecols=lambda c: c in cols)
     for c in ["PART_NAME", "EQUIP_NAME", "PART_FACT_PLAN_DATE"]:
         u[c] = u[c].map(fix_text)
     u = u.set_index("Unnamed: 0")

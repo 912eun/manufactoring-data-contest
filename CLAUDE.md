@@ -21,5 +21,5 @@
 
 - 전처리 규칙은 `docs/01_preprocessing.md`, 코드는 `src/`, 실행은 `python run_preprocess.py`. 규칙을 바꾸면 문서도 같이 고친다.
 - 분할은 `python run_splits.py`로 만든 `outputs/splits/*.csv`만 읽는다. 모델 코드에서 분할을 다시 만들지 않는다.
-- 데이터(`dataset/`)와 생성 결과(`outputs/`)는 커밋하지 않는다. KAMP 원본 데이터 사용은 대회 규정상 허용됨.
+- 데이터(`dataset/`)는 재현성을 위해 레포에 올린다. 100MB 넘는 원본은 `.csv.gz`로만 올리고 원본 `.csv`는 `.gitignore`에 둔다. 생성 결과(`outputs/`)는 커밋하지 않는다. KAMP 원본 데이터 사용은 대회 규정상 허용됨.
 

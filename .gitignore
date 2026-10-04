@@ -1,8 +1,10 @@
-# 데이터는 올리지 않는다 (KAMP 원본·대회 파일·생성 결과)
-dataset/
-data/
+# 데이터: dataset/ 는 레포에 올려 경로·폴더 구조를 맞춘다 (재현성).
+#   GitHub 100MB 제한 때문에 큰 원본은 .csv.gz 로만 올리고 원본 .csv 는 무시한다. 코드는 .gz 도 읽는다(src/config.data_file).
+dataset/unlabeled_data.csv
+dataset/external/kamp56/data/*.csv
+# 생성 결과는 python run_preprocess.py → run_splits.py → run_eval.py 로 다시 만든다
 outputs/
-*.csv
+/data/
 *.parquet
 *.zip
 *.hwpx
