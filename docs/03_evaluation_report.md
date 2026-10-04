@@ -1,6 +1,6 @@
 # 재평가 결과 (2026-10-04)
 
-분할은 `run_splits.py`로 재현한다. 재평가 코드(`run_eval.py`)는 미완성이라 아직 이 레포에 올리지 않았다. 지표 규칙은 `docs/guide/EVALUATION_METRICS.md` §3 부록을 따른다.
+분할은 `run_splits.py`, 재평가는 `run_eval.py`로 재현한다. 단, 생산량 기준 분모는 레포 버전이 같은 날 라벨 샷까지 포함하도록 고쳐져 RG3 10/23 블록에서 아래 수치와 다를 수 있다. 지표 규칙은 `docs/guide/EVALUATION_METRICS.md` §3 부록을 따른다.
 
 ## [평가 설정]
 

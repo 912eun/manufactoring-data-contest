@@ -8,6 +8,7 @@
 pip install -r requirements.txt
 python run_preprocess.py   # 전처리 → outputs/data/
 python run_splits.py       # 평가 분할 3종 → outputs/splits/
+python run_eval.py         # 모델 7종 학습·평가 → outputs/eval/ (약 1분)
 ```
 
 - **데이터 위치:** 환경변수 `MFG_DATA_DIR` → 레포 안 `dataset/` → 레포 옆 `../dataset/` 순서로 찾습니다.
@@ -24,6 +25,7 @@ python run_splits.py       # 평가 분할 3종 → outputs/splits/
 ```
 ├── run_preprocess.py      전처리 진입점
 ├── run_splits.py          평가 분할 진입점 (forward / block_out / group5, 누수 자기 검사)
+├── run_eval.py            평가 진입점 (분할 파일만 읽어 fold마다 학습·예측 → 지표 요약)
 ├── CLAUDE.md              Claude Code 작업 규칙 (평가 가이드 준수, 설계안 먼저 승인)
 ├── requirements.txt       실행 확인된 패키지 버전 (Python 3.13.5)
 ├── src/
@@ -32,6 +34,7 @@ python run_splits.py       # 평가 분할 3종 → outputs/splits/
 │   ├── cleaning.py        대상 한정·라벨(P2~P3), RPM 보정(P5), 제외 플래그(P6~P9), 점검(P10), 파생(P12), 샷 묶기(P13)
 │   ├── gate.py            운영용 입력 검문 input_gate (점수화 전에 학습 범위 밖 기록 거르기)
 │   ├── splits.py          샷 표(블록·사건·가동 초기), 분할 3종, assert_no_leak, fold 요약
+│   ├── models.py          기준선·모델 7종 (고정 하이퍼파라미터, 학습 fold 안 표준화). 새 모델은 MODELS에 추가
 │   ├── features.py        상대 특징 rolling_rz (팀원 _rz 수정본, 기본 입력에는 미포함)
 │   └── metrics.py         평가 지표: Recall@k(동점 기대값), Wilson CI, 사건 Recall, Lift, AP/AUROC, 원형 순열 p, 불량률 보정 Precision
 ├── docs/
@@ -66,16 +69,23 @@ python run_splits.py       # 평가 분할 3종 → outputs/splits/
 
 블록 = 30분 넘게 멈춘 뒤 다시 가동한 구간. 결과: 샷 2,624개(불량 52, 사건 28). fold별 평가 가능 여부는 `outputs/splits/fold_summary.csv`에 있습니다.
 
-## 아직 올리지 않은 것
+## 새 모델을 비교하려면
 
-- 재평가 실행 코드(`run_eval.py`: 모델 정의와 fold 루프). 지표 계산은 `src/metrics.py`로 올렸고, 남은 미완성 항목은 베이지안 모델 비교와 로트 평가 분모 문제입니다. 현재 결과는 `docs/03_evaluation_report.md`에 있습니다.
+1. `src/models.py`에 `fit(X_train, y_train, feats) → score(X)` 형식의 함수를 만들고 `MODELS`에 추가합니다.
+2. `python run_eval.py`를 실행합니다. 같은 분할, 같은 지표, 같은 기준선으로 `outputs/eval/summary.csv`에 결과가 나옵니다.
+3. 하이퍼파라미터는 결과를 보기 전에 정합니다. 결과를 보고 고르면 평가가 낙관적이 됩니다(가이드 §3).
+4. forward를 중심으로 보고, block_out과 순열 p를 함께 봅니다. 보고는 [평가 설정]/[결과]/[한계] 형식으로 합니다.
 
 ## 지표 사용 예 (`src/metrics.py`)
 
 ```python
 from src import metrics as M
 # preds: 한 행 = (fold, 샷). 열: product, split, model, fold, order_idx, y, score, event_id
-fold_df = pd.DataFrame([{**key, **M.fold_metrics(g)} for key, g in ...])   # fold별
 summary = M.summarize(fold_df, preds)   # Recall@10/20/50%, 95% CI, 사건 Recall, Lift, AP, AUROC, 순열 p
 ```
+
+## 아직 올리지 않은 것
+
+- 베이지안 모델 비교, 로트 단위 ERR 평가(로트 기록 누락으로 분모를 믿기 어려움)
+- 오늘 실험 스크립트(가동 초기 규칙, `_rz`, 견고성, 50샷 묶음, 순열 검정). 결과는 `docs/03~05`에 있습니다.
 - EDA·모델 비교 노트북 (`eda/*.ipynb`)
