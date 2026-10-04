@@ -9,7 +9,7 @@ pip install -r requirements.txt
 python run_preprocess.py   # 전처리 → outputs/data/
 python run_splits.py       # 평가 분할 3종 → outputs/splits/
 python run_eval.py         # 모델 7종 보간 평가 + 외삽 확인 → outputs/eval/ (약 1분)
-python run_eval.py --drop-rpm   # Average_Screw_RPM 제외 입력으로 같은 평가 → outputs/eval_no_rpm/
+python run_eval.py --drop-rpm   # (보조) Average_Screw_RPM 제외 23개 입력으로 같은 평가 → outputs/eval_no_rpm/
 python build_merged.py     # (선택) 병합데이터셋: 대회 파일 + 원본 메타 열, 외삽셋 → outputs/merged/
 ```
 
@@ -60,11 +60,13 @@ python build_merged.py     # (선택) 병합데이터셋: 대회 파일 + 원본
 | 외삽 | 원본에만 있는 10/27~11/06. 2,837행 / 1,427샷, 불량 샷 13 | 최종 확인만. 이 점수로 아무것도 고르지 않음 |
 | 비라벨 | 대회 비라벨 파일(정제 후 20,803샷) | 오탐률·드리프트 점검, 비지도 학습 |
 
+> 외삽셋은 **대회 제공 데이터가 아니라, 우리가 KAMP 원본에서 따로 가져온 자체 테스트셋**입니다. 그래서 외삽셋 사정(정밀도, 불량 구성 등) 때문에 대회 제공 데이터의 전처리·입력 열을 바꾸지 않습니다. 외삽셋에 맞춰야 할 점이 있으면 기본 설정은 그대로 두고 보조 결과(예: `--drop-rpm`)로 따로 보고합니다.
+
 ## 전처리 핵심 (자세한 내용: `docs/01_preprocessing.md`)
 
 | 문제 | 처리 |
 |---|---|
-| 평균 RPM이 2020-10-28 전후로 ×10 다르게 기록됨 | 이전 값 ÷10 (근거 확정) |
+| 평균 RPM이 2020-10-28 전후로 ×10 다르게 기록됨 | 이전 값 ÷10 (근거 확정: 보정 후 평균 < 최대). 보간 데이터는 모두 10/28 이전이라 학습 결과에는 영향이 없고, 외삽셋(10/29 이후 기록)과 단위를 맞추는 역할. 이 열은 기본 입력에 남기되, 뺀 결과도 `--drop-rpm`으로 따로 보고 |
 | 배압 평균 > 최대 | 단위 문제 아님. 값은 그대로 입력에 쓰고, 파생 변수는 금지 |
 | 배럴 T1·금형 T3·T4 동시 0인 행 | 결측이 아니라 **다른 기록 흐름** → 제외하고 `set_aside/`에 보관 |
 | 품목명과 다른 금형 세팅(X1~X4 등) | 제외하고 `set_aside/`에 보관 |
