@@ -1,6 +1,6 @@
 # 재평가 결과 (2026-10-04)
 
-분할·평가 코드(`make_splits.py`, `run_eval.py`)는 아직 이 레포에 올리지 않았다. 지표 규칙은 `docs/guide/EVALUATION_METRICS.md` §3 부록을 따른다.
+분할은 `run_splits.py`로 재현한다. 재평가 코드(`run_eval.py`)는 미완성이라 아직 이 레포에 올리지 않았다. 지표 규칙은 `docs/guide/EVALUATION_METRICS.md` §3 부록을 따른다.
 
 ## [평가 설정]
 

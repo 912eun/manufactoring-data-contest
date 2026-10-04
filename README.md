@@ -1,12 +1,13 @@
 # 제6회 K-인공지능 제조데이터 분석 경진대회: 사출 검사 우선순위
 
-사출이 끝난 CN7·RG3 샷 중 **어떤 것을 먼저 검사할지** 순위를 매기는 과제입니다. 이 레포에는 **전처리 코드와 문서**만 있고, 데이터는 올리지 않습니다(`.gitignore`).
+사출이 끝난 CN7·RG3 샷 중 **어떤 것을 먼저 검사할지** 순위를 매기는 과제입니다. 이 레포에는 **전처리·평가 분할 코드와 문서**만 있고, 데이터는 올리지 않습니다(`.gitignore`).
 
 ## 실행
 
 ```bash
 pip install -r requirements.txt
-python run_preprocess.py
+python run_preprocess.py   # 전처리 → outputs/data/
+python run_splits.py       # 평가 분할 3종 → outputs/splits/
 ```
 
 - **데이터 위치:** 환경변수 `MFG_DATA_DIR` → 레포 안 `dataset/` → 레포 옆 `../dataset/` 순서로 찾습니다.
@@ -21,20 +22,23 @@ python run_preprocess.py
 ## 구조
 
 ```
-├── run_preprocess.py      한 명령 진입점
+├── run_preprocess.py      전처리 진입점
+├── run_splits.py          평가 분할 진입점 (forward / block_out / group5, 누수 자기 검사)
+├── CLAUDE.md              Claude Code 작업 규칙 (평가 가이드 준수, 설계안 먼저 승인)
 ├── requirements.txt       실행 확인된 패키지 버전 (Python 3.13.5)
 ├── src/
 │   ├── config.py          경로·상수 (대상 설비, RPM 변경 시점, 세팅 지문, 입력 24열, 제외 열)
 │   ├── loading.py         원본 로딩(P1), 제공 라벨 판별, 대회 파일 ↔ 원본 재표준화 검증(P4)
 │   ├── cleaning.py        대상 한정·라벨(P2~P3), RPM 보정(P5), 제외 플래그(P6~P9), 점검(P10), 파생(P12), 샷 묶기(P13)
-│   └── gate.py            운영용 입력 검문 input_gate (점수화 전에 학습 범위 밖 기록 거르기)
+│   ├── gate.py            운영용 입력 검문 input_gate (점수화 전에 학습 범위 밖 기록 거르기)
+│   └── splits.py          샷 표(블록·사건·가동 초기), 분할 3종, assert_no_leak, fold 요약
 ├── docs/
 │   ├── 01_preprocessing.md        전처리 단계 P1~P13, "세팅"이란, 저장 파일, 운영 검문
 │   ├── 02_data_audit.md           측정 단위·기록 형식 감사 (RPM ×10, 배압, 0값 행, 세팅 불일치)
 │   ├── 03_evaluation_report.md    새 분할(forward/block_out/group5)에서의 재평가 결과
 │   ├── guide/                     팀 합의 평가 설계 가이드와 평가지표 정의
 │   └── archive/                   이전 정리본 (2026-10-01, 일부 결론 변경됨)
-└── outputs/               실행 시 생성 (data/, data/set_aside/)
+└── outputs/               실행 시 생성 (data/, data/set_aside/, splits/)
 ```
 
 ## 전처리 핵심 (자세한 내용: `docs/01_preprocessing.md`)
@@ -48,7 +52,17 @@ python run_preprocess.py
 | 미라벨 안의 라벨 중복 샷 | 미라벨 사용 시 제외 |
 | 같은 샷의 LH/RH 2행 | 공정값이 같으므로 **샷 단위**로 묶음 |
 
+## 평가 분할 (`run_splits.py`)
+
+| 분할 | 방식 | 용도 |
+|---|---|---|
+| forward | 이전 블록으로 학습 → 다음 블록 평가 (embargo CN7 5샷, RG3 20샷) | **주 평가** |
+| block_out | 블록 하나를 빼고 나머지(미래 포함)로 학습 | 보조: 처음 보는 시기로 일반화되는가 |
+| group5 | 샷 단위 5겹 | 상한 진단. 단독으로 보고하지 않음 |
+
+블록 = 30분 넘게 멈춘 뒤 다시 가동한 구간. 결과: 샷 2,624개(불량 52, 사건 28). fold별 평가 가능 여부는 `outputs/splits/fold_summary.csv`에 있습니다.
+
 ## 아직 올리지 않은 것
 
-- 분할 생성(`make_splits.py`)과 재평가(`run_eval.py`) 코드. 결과는 `docs/03_evaluation_report.md`에 있습니다.
+- 재평가 코드(`run_eval.py`): 미완성 항목이 남아 있습니다(Precision 불량률 보정, 베이지안 모델 비교, 로트 평가 분모 문제). 현재 결과는 `docs/03_evaluation_report.md`에 있습니다.
 - EDA·모델 비교 노트북 (`eda/*.ipynb`)

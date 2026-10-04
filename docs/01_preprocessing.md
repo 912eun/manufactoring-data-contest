@@ -1,6 +1,6 @@
 # 전처리 정리 (2026-10-04)
 
-코드는 `src/`(`config.py` 상수, `loading.py` 로딩·연결 검증, `cleaning.py` 정제, `gate.py` 운영 검문)에 있고, 진입점은 `run_preprocess.py`입니다. `python run_preprocess.py`를 실행하면 대회 파일 연결 검증과 단계별 제외 행 수가 출력되고, 규칙이 어긋나면 중단됩니다. 분할·평가 코드(`make_splits.py`, `run_eval.py`)도 같은 규칙을 쓰며, 아직 이 레포에는 올리지 않았습니다.
+코드는 `src/`(`config.py` 상수, `loading.py` 로딩·연결 검증, `cleaning.py` 정제, `gate.py` 운영 검문)에 있고, 진입점은 `run_preprocess.py`입니다. `python run_preprocess.py`를 실행하면 대회 파일 연결 검증과 단계별 제외 행 수가 출력되고, 규칙이 어긋나면 중단됩니다. 분할(`run_splits.py`)도 같은 모듈을 씁니다. 재평가 코드(`run_eval.py`)는 미완성이라 아직 올리지 않았습니다.
 
 출처 표기: **[노트북 01]** `eda/01_dataset_preprocessing.ipynb`, **[노트북 02]** `eda/02_model_comparison.ipynb`, **[감사]** `docs/02_data_audit.md`
 
