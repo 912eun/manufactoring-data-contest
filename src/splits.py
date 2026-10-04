@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 from sklearn.model_selection import StratifiedKFold
 
-from .config import (BLOCK_GAP_MIN, EQUIP, EVENT_GAP, MIN_TEST_SHOTS, SEED, STARTUP_SHOTS)
+from .config import (BLOCK_GAP_MIN, EQUIP, EVAL_EXCLUDE_REASONS, EVENT_GAP, MIN_TEST_SHOTS, SEED, STARTUP_SHOTS)
 from .loading import read_raw
 
 # 원본 공정값 25열 (대회 입력 24열 + 절환 위치). 같은 샷 확인·lag 자기상관·중복 대조에 쓴다.
@@ -30,9 +30,12 @@ def build_shots(rows: pd.DataFrame) -> pd.DataFrame:
     n_distinct = rows.groupby(["product", "ts"])[PROCESS_COLS].nunique().max(axis=1)
     assert (n_distinct <= 1).all(), "같은 샷 안에서 LH/RH 공정값이 다른 경우가 있음"
 
+    # 평가 불량 = 제외 사유가 아닌 불량. 제외 사유만 있는 샷은 eval_exclude (분할에서 빠짐)
+    rows = rows.assign(y_excl=rows["y"] * rows["Reason"].isin(EVAL_EXCLUDE_REASONS))
+    rows = rows.assign(y=rows["y"] - rows["y_excl"])
     shots = (
         rows.groupby(["product", "ts"])
-        .agg(n_parts=("y", "size"), n_bad_parts=("y", "sum"),
+        .agg(n_parts=("y", "size"), n_bad_parts=("y", "sum"), n_excluded_bad_parts=("y_excl", "sum"),
              sides=("side", lambda s: "+".join(sorted(s))),
              bad_sides=("side", lambda s: "+".join(sorted(s[rows.loc[s.index, "y"] == 1]))),
              lots=("lot", lambda s: ";".join(sorted(set(s)))),
@@ -42,6 +45,7 @@ def build_shots(rows: pd.DataFrame) -> pd.DataFrame:
         .sort_values(["product", "ts"], kind="mergesort")
     )
     shots["y"] = (shots["n_bad_parts"] > 0).astype(int)
+    shots["eval_exclude"] = (shots["n_excluded_bad_parts"] > 0) & (shots["y"] == 0)
     shots["shot_id"] = shots["product"] + "_" + shots["ts"].dt.strftime("%Y%m%d%H%M%S")
     shots["order_idx"] = shots.groupby("product").cumcount()
     gap_min = shots.groupby("product")["ts"].diff().dt.total_seconds() / 60
@@ -100,6 +104,34 @@ def make_forward(s: pd.DataFrame, embargo: int) -> list[pd.DataFrame]:
     return folds
 
 
+def make_forward_all(s: pd.DataFrame, embargo: int) -> list[pd.DataFrame]:
+    """설계 B (2026-10-04 승인): 비지도 모델 주 평가. 블록 0을 포함한 모든 블록을 forward로 평가한다.
+    라벨 학습 샷은 forward와 같고(블록 0은 0개), 정상 기준은 unlabeled_cutoffs의 미라벨이 채운다."""
+    folds = []
+    for k in sorted(s["block_id"].unique()):
+        test = (s["block_id"] == k).to_numpy()
+        if test.sum() < MIN_TEST_SHOTS:
+            continue
+        past = (s["block_id"] < k).to_numpy()
+        emb = _mark_embargo(s["order_idx"].to_numpy(), test, embargo) & past
+        role = np.where(test, "test", np.where(emb, "embargo", np.where(past, "train", "")))
+        folds.append(s.assign(split="forward_all", fold=f"fa_b{k}", role=role))
+    return folds
+
+
+def unlabeled_cutoffs(split_df: pd.DataFrame, unl: pd.DataFrame, embargo: int) -> pd.DataFrame:
+    """forward_all fold마다 학습에 쓸 수 있는 미라벨의 마지막 시각.
+    평가 블록 시작 이전 미라벨 중 마지막 embargo샷은 뺀다 (미라벨이 평가 블록 직전 1분에 끝나는 경우가 있음)."""
+    rows = []
+    for fold, g in split_df[split_df["split"] == "forward_all"].groupby("fold", sort=False):
+        t0 = g.loc[g["role"] == "test", "ts"].min()
+        ts = np.sort(unl.loc[unl["ts"] < t0, "ts"].to_numpy())
+        n = max(len(ts) - embargo, 0)
+        rows.append({"fold": fold, "t0": t0, "unl_cutoff": ts[n - 1] if n else pd.NaT,
+                     "unl_train_shots": n, "unl_embargo_shots": len(ts) - n})
+    return pd.DataFrame(rows)
+
+
 def make_block_out(s: pd.DataFrame, embargo: int) -> list[pd.DataFrame]:
     folds = []
     for k in sorted(s["block_id"].unique()):
@@ -123,20 +155,28 @@ def make_group5(s: pd.DataFrame) -> list[pd.DataFrame]:
     return folds
 
 
-def assert_no_leak(split_df: pd.DataFrame, embargo: int) -> None:
-    """부록 §4 자기 검사. 실패하면 중단."""
+def assert_no_leak(split_df: pd.DataFrame, embargo: int, cutoffs: pd.DataFrame | None = None,
+                   unl: pd.DataFrame | None = None) -> None:
+    """부록 §4 자기 검사. 실패하면 중단. forward_all은 라벨 학습이 비어도 되고, 대신 미라벨 cutoff를 검사한다."""
     for (split, fold), g in split_df.groupby(["split", "fold"]):
         tr, te = g[g["role"] == "train"], g[g["role"] == "test"]
-        assert len(te) > 0 and len(tr) > 0, f"빈 fold: {split}/{fold}"
+        assert len(te) > 0 and (len(tr) > 0 or split == "forward_all"), f"빈 fold: {split}/{fold}"
+        if split == "forward_all":
+            c = cutoffs.set_index("fold").loc[fold]
+            assert c["unl_train_shots"] > 0, f"미라벨 학습 0: {fold}"
+            assert c["unl_cutoff"] < te["ts"].min(), f"미라벨 미래 유입: {fold}"
+            between = ((unl["ts"] > c["unl_cutoff"]) & (unl["ts"] < te["ts"].min())).sum()
+            assert between >= min(embargo, c["unl_embargo_shots"]), f"미라벨 이웃 누수: {fold}"
+            assert not unl["ts"].isin(split_df["ts"]).any(), "미라벨에 라벨 중복 샷"
         assert set(tr["shot_id"]).isdisjoint(te["shot_id"]), f"쌍 누수: {split}/{fold}"
-        if split in ("forward", "block_out") and embargo > 0:
+        if split in ("forward", "forward_all", "block_out") and embargo > 0 and len(tr):
             te_idx = np.sort(te["order_idx"].to_numpy())
             tr_idx = tr["order_idx"].to_numpy()
             pos = np.searchsorted(te_idx, tr_idx)
             d = np.minimum(np.abs(tr_idx - te_idx[np.clip(pos - 1, 0, len(te_idx) - 1)]),
                            np.abs(tr_idx - te_idx[np.clip(pos, 0, len(te_idx) - 1)]))
             assert (d > embargo).all(), f"이웃 누수: {split}/{fold}"
-        if split == "forward":
+        if split in ("forward", "forward_all") and len(tr):
             assert tr["ts"].max() < te["ts"].min(), f"미래 정보 유입: {split}/{fold}"
 
 
@@ -145,7 +185,9 @@ def fold_summary(split_df: pd.DataFrame) -> pd.DataFrame:
     for (prod, split, fold), g in split_df.groupby(["product", "split", "fold"], sort=False):
         tr, te = g[g["role"] == "train"], g[g["role"] == "test"]
         status = "평가 가능"
-        if tr["y"].sum() == 0:
+        if split == "forward_all":
+            status = "비지도 주 평가" if te["y"].sum() else "오탐률만 측정"
+        elif tr["y"].sum() == 0:
             status = "판정보류: 학습 불량 0"
         elif te["y"].sum() == 0:
             status = "오탐률만 측정"

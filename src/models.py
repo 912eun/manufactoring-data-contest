@@ -101,3 +101,67 @@ MODELS = {
     "catboost": (fit_catboost, True),
     "catboost_joint": (fit_catboost, True),
 }
+
+
+
+def with_unlabeled(fit, unl: pd.DataFrame, cutoffs: pd.DataFrame):
+    """설계 B (2026-10-04 승인): 정상 기준 = 학습 fold 라벨 양품 + 미라벨 샷(cutoff 시각까지).
+
+    - cutoff는 run_splits.py가 만든 outputs/splits/unlabeled_cutoffs.csv에서만 읽는다 (평가 블록 이전 전체, embargo 적용).
+    - 미라벨은 양품(y=0)으로 간주한다. 로트 ERR가 있으므로 근사다.
+    - 양품만 쓰는 fit(speed_rule, iforest)에만 쓴다. run_eval.run_folds가 prod, fold를 넘겨준다.
+    """
+    cut = cutoffs.set_index(["product", "fold"])["unl_cutoff"]
+
+    def fit_u(X, y, feats, prod=None, fold=None, **kw):
+        u = unl[(unl["product"] == prod) & (unl["ts"] <= cut.loc[(prod, fold)])]
+        assert not u["ts"].isin(X["ts"]).any(), "미라벨에 학습 라벨 샷 중복"
+        Xa = pd.concat([X[feats + ["ts"]], u[feats + ["ts"]]], ignore_index=True)  # 행 순서 유지 (iforest 무작위 추출이 순서에 의존)
+        ya = np.concatenate([np.asarray(y), np.zeros(len(u), dtype=int)])
+        return fit(Xa, ya, feats, prod=prod, fold=fold, **kw)
+    return fit_u
+
+
+def block_eta2(values: pd.DataFrame, ts: pd.Series, gap_min: float) -> pd.Series:
+    """열마다 블록 간 분산 비율 η² = 블록 간 제곱합 / 전체 제곱합. 블록 = 샷 간격이 gap_min분을 넘으면 새 블록."""
+    order = np.argsort(ts.to_numpy(), kind="mergesort")
+    t = ts.to_numpy()[order]
+    blk = np.concatenate([[0], np.cumsum(np.diff(t).astype("timedelta64[s]").astype(float) / 60 > gap_min)])
+    v = values.iloc[order].reset_index(drop=True).astype(float)
+    v["_blk"] = blk
+    total = ((v.drop(columns="_blk") - v.drop(columns="_blk").mean()) ** 2).sum()
+    g = v.groupby("_blk")
+    between = (g.size().to_numpy()[:, None] * (g.mean() - v.drop(columns="_blk").mean()) ** 2).sum()
+    return (between / total.replace(0, np.nan)).fillna(1.0)
+
+
+def with_invariant(fit, threshold: float, gap_min: float, log: list | None = None):
+    """시기 불변 변수만 쓰는 변형 (2026-10-04 승인, 결과 보기 전 고정).
+
+    학습 데이터(라벨 양품 + 미라벨, 라벨 정보 미사용)에서 열마다 블록 간 분산 비율 η²를 구해
+    threshold 이상인 열(천천히 표류하는 변수)을 뺀다. with_unlabeled 안쪽에 두어 X에 ts가 있어야 한다.
+    log가 있으면 fold별 유지 열과, 학습 데이터 점수의 η²(점수의 시기 예측력, 진단 B)를 남긴다.
+    """
+    def fit_i(X, y, feats, **kw):
+        normal = X[np.asarray(y) == 0]
+        eta = block_eta2(normal[feats], normal["ts"], gap_min)
+        keep = [c for c in feats if eta[c] < threshold]
+        if fit is fit_speed_rule and "Max_Injection_Speed" not in keep:
+            raise ValueError("speed_rule: 사출속도가 시기 변수로 제외됨")
+        score = fit(X, y, keep, **kw)
+        if log is not None:
+            s = pd.DataFrame({"s": score(normal)})
+            log.append({"product": kw.get("prod"), "fold": kw.get("fold"), "keep": keep, "eta": eta.to_dict(),
+                        "score_eta2": float(block_eta2(s, normal["ts"], gap_min)["s"])})
+        return score
+    return fit_i
+
+
+def with_period_log(fit, gap_min: float, log: list):
+    """원래 모델에도 같은 진단 B(학습 데이터 점수의 η²)를 남긴다."""
+    def fit_l(X, y, feats, **kw):
+        score = fit(X, y, feats, **kw)
+        normal = X[np.asarray(y) == 0]
+        log.append({"product": kw.get("prod"), "fold": kw.get("fold"), "score_eta2": float(block_eta2(pd.DataFrame({"s": score(normal)}), normal["ts"], gap_min)["s"])})
+        return score
+    return fit_l

@@ -7,8 +7,10 @@
 ```bash
 pip install -r requirements.txt
 python run_preprocess.py   # 전처리 → outputs/data/
-python run_splits.py       # 평가 분할 3종 → outputs/splits/
-python run_eval.py         # 모델 7종 학습·평가 → outputs/eval/ (약 1분)
+python run_splits.py            # 평가 분할 (제공 라벨) → outputs/splits/
+python run_eval.py              # 지도학습 7종 보조 평가 → outputs/eval/ (약 1분)
+python run_eval_unlabeled.py    # 비지도 주 평가 (미라벨 학습, forward_all) → outputs/eval/unlabeled/
+# 추가 라벨 포함 보조 결과: 위 세 명령에 --scope all → outputs/splits_all/, outputs/eval_all/
 ```
 
 - **데이터 위치:** 환경변수 `MFG_DATA_DIR` → 레포 안 `dataset/` → 레포 옆 `../dataset/` 순서로 찾습니다.
@@ -24,8 +26,9 @@ python run_eval.py         # 모델 7종 학습·평가 → outputs/eval/ (약 1
 
 ```
 ├── run_preprocess.py      전처리 진입점
-├── run_splits.py          평가 분할 진입점 (forward / block_out / group5, 누수 자기 검사)
+├── run_splits.py          평가 분할 진입점 (forward / forward_all / block_out / group5, 누수 자기 검사)
 ├── run_eval.py            평가 진입점 (분할 파일만 읽어 fold마다 학습·예측 → 지표 요약)
+├── run_eval_unlabeled.py  설계 B 주 평가 (비지도 모델을 미라벨로 학습, forward_all)
 ├── CLAUDE.md              Claude Code 작업 규칙 (평가 가이드 준수, 설계안 먼저 승인)
 ├── requirements.txt       실행 확인된 패키지 버전 (Python 3.13.5)
 ├── src/
@@ -40,9 +43,11 @@ python run_eval.py         # 모델 7종 학습·평가 → outputs/eval/ (약 1
 ├── docs/
 │   ├── 01_preprocessing.md        전처리 단계 P1~P13, "세팅"이란, 저장 파일, 운영 검문
 │   ├── 02_data_audit.md           측정 단위·기록 형식 감사 (RPM ×10, 배압, 0값 행, 세팅 불일치)
-│   ├── 03_evaluation_report.md    새 분할(forward/block_out/group5)에서의 재평가 결과
+│   ├── 03_evaluation_report.md    추가 라벨 포함 재평가 결과 (보조, 06 참고)
 │   ├── 04_relative_features.md    _rz 수정 사항, 실험 결과(미채택 이유), 사용법
 │   ├── 05_methods_not_adopted.md  검토했으나 채택하지 않은 방법 4가지와 공통 결론
+│   ├── 06_provided_data_results.md  **주 결과**: 제공 데이터 기준 평가 (설계 B, 초기허용불량 발견)
+│   ├── 07_practical_pipeline.md     한계 정리, 불량 유형(A 급변 / B 에피소드), 실무 파이프라인 제안
 │   ├── guide/                     팀 합의 평가 설계 가이드와 평가지표 정의
 │   └── archive/                   이전 정리본 (2026-10-01, 일부 결론 변경됨)
 └── outputs/               실행 시 생성 (data/, data/set_aside/, splits/)

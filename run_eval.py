@@ -1,4 +1,4 @@
-"""평가 진입점: python run_eval.py   (먼저 run_preprocess.py, run_splits.py 실행)
+"""평가 진입점: python run_eval.py [--scope provided|all]   (먼저 run_preprocess.py, run_splits.py 같은 scope로 실행)
 
 outputs/splits/의 분할 파일만 읽어 fold마다 학습·예측하고, src/metrics.py로 요약한다.
 - 입력: 24개 공정값 (src/config.FEATS). 학습 fold 안에서만 표준화.
@@ -11,26 +11,28 @@ import numpy as np
 import pandas as pd
 
 from src import metrics as M
-from src.config import FEATS, OUT_DIR
+from src.config import FEATS, OUT_DIR, eval_dir, scope_arg, split_dir
 from src.models import MODELS
 
 BUDGETS = M.BUDGETS
 
 
-def load_shots() -> pd.DataFrame:
-    meta = pd.read_csv(OUT_DIR / "splits" / "shots.csv", parse_dates=["ts"])
+def load_shots(scope: str = "provided") -> pd.DataFrame:
+    meta = pd.read_csv(split_dir(scope) / "shots.csv", parse_dates=["ts"])
     feats = pd.read_parquet(OUT_DIR / "data" / "labeled_shots.parquet")[["product", "ts"] + FEATS]
     shots = meta.merge(feats, on=["product", "ts"], how="left", validate="1:1")
     assert shots[FEATS].notna().all().all(), "분할 샷 표와 전처리 샷 표가 맞지 않음 — 두 스크립트를 다시 실행"
     return shots
 
 
-def run_folds(shots: pd.DataFrame, unl: pd.DataFrame, models: dict = MODELS):
+def run_folds(shots: pd.DataFrame, unl: pd.DataFrame, models: dict = MODELS,
+              splits: tuple = ("forward", "block_out", "group5"), scope: str = "provided"):
     fold_rows, preds_all, prod_rows = [], [], []
     idx = shots.set_index("shot_id")
     keep = ["shot_id", "product", "ts", "order_idx", "block_id", "y", "event_id", "startup", "label_source"]
     for prod in ("CN7", "RG3"):
-        sp = pd.read_csv(OUT_DIR / "splits" / f"splits_{prod}.csv")
+        sp = pd.read_csv(split_dir(scope) / f"splits_{prod}.csv")
+        sp = sp[sp["split"].isin(splits)]
         for (split, fold), g in sp.groupby(["split", "fold"], sort=False):
             tr = idx.loc[g.loc[g["role"] == "train", "shot_id"]].reset_index()
             te = idx.loc[g.loc[g["role"] == "test", "shot_id"]].reset_index()
@@ -48,7 +50,7 @@ def run_folds(shots: pd.DataFrame, unl: pd.DataFrame, models: dict = MODELS):
                 else:
                     if supervised and tr["y"].sum() == 0:
                         continue  # 판정보류: 학습 불량 0
-                    model = fit(tr, tr["y"].to_numpy(), FEATS)
+                    model = fit(tr, tr["y"].to_numpy(), FEATS, t0=t0, prod=prod, fold=fold)
                     score = model(te)
                 pr = te[keep].assign(split=split, fold=fold, model=name, score=score)
                 preds_all.append(pr)
@@ -70,11 +72,12 @@ def run_folds(shots: pd.DataFrame, unl: pd.DataFrame, models: dict = MODELS):
 
 
 def main() -> None:
-    shots = load_shots()
+    scope = scope_arg()
+    shots = load_shots(scope)
     unl = pd.read_parquet(OUT_DIR / "data" / "unlabeled_shots.parquet")
-    fold_df, preds, prod_df = run_folds(shots, unl)
+    fold_df, preds, prod_df = run_folds(shots, unl, scope=scope)
     summary = M.summarize(fold_df, preds)
-    out = OUT_DIR / "eval"
+    out = eval_dir(scope)
     out.mkdir(parents=True, exist_ok=True)
     preds.to_csv(out / "predictions.csv", index=False)
     fold_df.to_csv(out / "fold_metrics.csv", index=False)
