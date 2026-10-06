@@ -8,6 +8,9 @@
   clean_k      : 최근 clean_win샷 안에서 가스·벤트 미성형이 k건 확인되면 벤트 청소 (0이면 안 함)
   clean_every  : 정기 벤트 청소 간격 (샷, 0이면 안 함)
   vent_thr / dew_thr : 추가 센서가 있을 때 벤트 가스 압력 / 이슬점 임계 → 청소 / 건조 점검 (None이면 안 씀)
+  sensor_insp  : (벤트 가스 압력 임계, 캐비티 압력 임계) — 추가 센서 경보 샷을 검사 (청소 없이). None이면 안 씀
+  rand_rh      : 무작위 검사 비율에 곱할 습도 배율 밑 (r_rand × rand_rh^그날 습도 z). 1이면 습도 무관
+  startup_n 은 냉간 기동뿐 아니라 생산지시 교체 후에도 적용 (2026-10-07: d.since 사용)
 """
 import numpy as np
 
@@ -24,6 +27,8 @@ def run_day(d: Day, pol: dict, rng=None) -> dict:
     startup_n, retro_n = pol.get("startup_n", 0), min(pol.get("retro_n", 0), p.retro_buffer)
     clean_k, clean_win, clean_every = pol.get("clean_k", 0), pol.get("clean_win", 200), pol.get("clean_every", 0)
     vent_thr, dew_thr = pol.get("vent_thr"), pol.get("dew_thr")
+    sensor_insp = pol.get("sensor_insp")
+    r_rand = r_rand * pol.get("rand_rh", 1.0) ** d.rh
     rand_u = rng.random(n)
 
     V = d.v0
@@ -49,7 +54,11 @@ def run_day(d: Day, pol: dict, rng=None) -> dict:
         if defect[t, list(B_TYPES)].any() and first_b_defect is None:
             first_b_defect = t
         hit = False
-        if (d.score[t] > thr) or (rand_u[t] < r_rand) or (d.cold[t] and d.pos[t] < startup_n) or (t <= forward_until):
+        s_alarm = False
+        if sensor_insp is not None:
+            ss = sensors(d, t, V, moist[t], ep_left)
+            s_alarm = (ss[0] > sensor_insp[0]) or (ss[2] < sensor_insp[1])
+        if (d.score[t] > thr) or (rand_u[t] < r_rand) or (d.since[t] < startup_n) or (t <= forward_until) or s_alarm:
             hit = inspect(t)
         if hit:
             found = [t] + [i for i in range(max(0, t - retro_n), t) if inspect(i)]

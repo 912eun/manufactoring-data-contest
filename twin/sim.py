@@ -1,6 +1,6 @@
-"""디지털 트윈 (시나리오 시뮬레이터): CN7 사출 공정 하루를 샷 단위로 생성한다.
+"""실험 환경 (가상 사출기): 사출 공정 하루를 샷 단위로 생성한다.
 
-구성 (docs/08_digital_twin.md)
+구성 (docs/10_simulator_pipeline.md §2.2·§3. 제품 프로필을 주면 수준·잡음은 그 제품 실측에서 가져온다)
   보이는 값  : 24개 공정 변수. 세션(가동 구간)마다 설정 수준이 바뀌고, 세션 안에서는 작은 잡음 + 기록 해상도.
                수준·잡음·해상도는 CN7 실제 데이터(50샷 이상 세션 17개)에서 보정.
                재가동 후 금형 온도 예열, 설비 쪽 급변(A형 사건: 10/16 미성형 때의 변화량)을 넣는다.
@@ -83,6 +83,17 @@ class Params:
     c_clean: float = 20.0                 # 벤트 청소 (정지·작업)
     c_dry: float = 10.0                   # 건조기 점검
     retro_buffer: int = 10                # 최종검사 전이라 뒤늦게 검사할 수 있는 직전 샷 수
+    # 제품 프로필 (2026-10-07, twin/profile.py): 설정 수준·세션 간 편차·해상도·세션 길이·실측 잔차 풀.
+    # 있으면 세션 안 잡음을 정규분포 대신 실측 잔차(24변수 묶음, 실측 세션의 연속 구간)로 만들고 인위적 튐·미세 조정은 끈다
+    # (정규 잡음은 실측의 '대부분 그대로 + 해상도 단위 변화' 형태를 못 만들어 급변이 실측의 17~30배였음, bench/twin_gate.py)
+    profile: dict | None = None
+    # 공정값 밖 요인 (2026-10-07, 데이터에서 확인된 방향을 메커니즘으로 넣음 — 09 문서)
+    order_rate: float = 0.0               # 샷당 생산지시 교체 확률 (실측 1,000샷당 4.3~6.4회 → bench.lab에서 0.005). 교체 시
+                                          #   세션 남은 구간의 설정 수준이 다시 맞춰지고(계단), 초기형 불량 위험이 냉간 기동처럼 다시 오름
+    order_startup: float = 1.0            # 교체 시 초기형 위험 = startup_p0 × 이 값 (냉간 기동 대비). bench.lab에서 0.1로 보정
+    order_level_sd: float = 0.5           # 교체 시 설정 수준 재조정 크기 (세션 간 표준편차 단위, 가정)
+    rh_z: float | None = None             # 그날 습도 z (None이면 하루마다 N(0,1)). 수분 이상·산발 가스 발생률 × rh_rr^z
+    rh_rr: float = 1.0                    # 습도 1SD당 배율 (로트 분석 1.30 → bench.lab에서 사용)
 
 
 # 파라미터 무작위화 범위 (domain randomization). 학습용과 평가용(범위 밖)을 나눈다.
@@ -112,6 +123,10 @@ class Day:
     pos: np.ndarray                # 세션 내 위치
     cold: np.ndarray               # 그 세션이 냉간 기동인지
     a_event: np.ndarray            # A형 사건 샷
+    since: np.ndarray              # 마지막 재시작(냉간 기동 또는 생산지시 교체) 후 샷 수 (없으면 큰 값)
+    restart_w: np.ndarray          # 그 재시작의 초기형 위험 배율
+    order: np.ndarray              # 생산지시 교체 샷
+    rh: float                      # 그날 습도 z
     moist: np.ndarray              # 건조 이상 구간
     gas_logit_level: np.ndarray    # 세션 수준(온도·속도)에 따른 가스 로짓 가산
     u: np.ndarray                  # (n, 6) 공통 난수: 가스, 벤트 미성형, A 미성형, 초기, 산발, 에피소드 시작
@@ -123,28 +138,44 @@ class Day:
 
 def generate_day(rng, p: Params) -> Day:
     n = p.shots_per_day
+    pr = p.profile
+    med, ssd, res = (pr["median"], pr["session_sd"], pr["res"]) if pr else (MEDIAN, SESSION_SD, RES)
+    s_med, s_sig = (pr["session_median"], pr["session_sigma"]) if pr else (p.session_median, p.session_sigma)
     # 세션 나누기
     lens = []
     while sum(lens) < n:
-        lens.append(max(20, int(rng.lognormal(np.log(p.session_median), p.session_sigma))))
+        lens.append(max(20, int(rng.lognormal(np.log(s_med), s_sig))))
     lens[-1] -= sum(lens) - n
     session = np.repeat(np.arange(len(lens)), lens)
     pos = np.concatenate([np.arange(L) for L in lens])
     cold = np.repeat(np.array([i == 0 for i in range(len(lens))]), lens)   # 하루 첫 세션 = 냉간 기동
     # 세션 수준: 실제 세션 간 표준편차로 설정 수준 이동 (대부분 변수가 세션 간 차이로 움직임, η² 높음)
-    level = MEDIAN + rng.normal(0, 1, (len(lens), 24)) * SESSION_SD
+    level = med + rng.normal(0, 1, (len(lens), 24)) * ssd
     scale = np.maximum(WITHIN_MAD, RES / 3)
-    X = level[session] + rng.normal(0, 1, (n, 24)) * scale
+    if pr:
+        X = level[session] + empirical_noise(rng, pr, lens)
+    else:
+        X = level[session] + rng.normal(0, 1, (n, 24)) * scale
     cyc = [IDX[c] for c in CYCLE]
-    # 세션 안 설정 미세 조정: 계단 이동이 세션 끝까지 유지
-    for t0 in np.where(rng.random(n) < p.tweak_rate)[0]:
+    # 세션 안 설정 미세 조정: 계단 이동이 세션 끝까지 유지 (프로필 사용 시 끔: 실측 잔차에 포함)
+    for t0 in np.where(rng.random(n) < (0 if pr else p.tweak_rate))[0]:
         j = rng.choice(cyc)
         end = t0 + np.searchsorted(session[t0:], session[t0], side="right")
         X[t0:end, j] += rng.normal() * p.tweak_scale * max(SESSION_SD[j], RES[j])
     # 불량과 무관한 일시 튐
-    for t0 in np.where(rng.random(n) < p.blip_rate)[0]:
+    for t0 in np.where(rng.random(n) < (0 if pr else p.blip_rate))[0]:
         j = rng.choice(cyc)
         X[t0, j] += rng.choice([-1, 1]) * rng.exponential(p.blip_scale) * max(scale[j], RES[j])
+    # 생산지시 교체: 세션 남은 구간 설정 수준 재조정 + 재시작 시계
+    order = rng.random(n) < p.order_rate
+    order[pos == 0] = False
+    since = np.where(cold, pos, 10 ** 6).astype(float)
+    restart_w = np.where(cold, 1.0, 0.0)            # 재시작 종류별 초기형 위험 배율 (냉간 1, 교체 order_startup)
+    for t0 in np.where(order)[0]:
+        end = t0 + np.searchsorted(session[t0:], session[t0], side="right")
+        X[t0:end] += rng.normal(0, 1, 24) * p.order_level_sd * ssd
+        since[t0:end] = np.arange(end - t0)
+        restart_w[t0:end] = p.order_startup
     # 금형 온도 예열
     deficit = np.where(cold, p.cold_deficit, p.warm_deficit) * np.exp(-pos / p.warm_tau)
     for c in ("Mold_Temperature_3", "Mold_Temperature_4"):
@@ -156,21 +187,42 @@ def generate_day(rng, p: Params) -> Day:
         a_event[s:s + rng.integers(1, p.a_len_max + 1)] = True
     for c, d in A_SHIFT.items():
         X[a_event, IDX[c]] += d * rng.uniform(0.7, 1.3, a_event.sum())
-    X = np.round(X / RES) * RES
-    # 건조 이상 구간
+    X = np.round(X / res) * res
+    # 건조 이상 구간 (습도가 높은 날 더 자주)
+    rh = float(rng.normal()) if p.rh_z is None else float(p.rh_z)
+    hum = p.rh_rr ** rh
     moist = np.zeros(n, bool)
-    for s in np.where(rng.random(n) < p.moist_rate)[0]:
+    for s in np.where(rng.random(n) < p.moist_rate * hum)[0]:
         moist[s:s + int(rng.exponential(p.moist_len)) + 1] = True
-    zt = (level[:, IDX["Barrel_Temperature_1"]] - MEDIAN[IDX["Barrel_Temperature_1"]]) / SESSION_SD[IDX["Barrel_Temperature_1"]]
-    zs = (level[:, IDX["Max_Injection_Speed"]] - MEDIAN[IDX["Max_Injection_Speed"]]) / SESSION_SD[IDX["Max_Injection_Speed"]]
+    zl = lambda c: (level[:, IDX[c]] - med[IDX[c]]) / max(ssd[IDX[c]], 1e-9)
+    zt, zs = zl("Barrel_Temperature_1"), zl("Max_Injection_Speed")
     gas_level = (p.gas_temp_beta * (zt + p.temp_offset) + p.gas_speed_beta * (zs + p.speed_offset))[session]
-    d = Day(p=p, X=X, session=session, pos=pos, cold=cold, a_event=a_event, moist=moist, gas_logit_level=gas_level,
+    d = Day(p=p, X=X, session=session, pos=pos, cold=cold, a_event=a_event, since=since, order=order, rh=rh, restart_w=restart_w, moist=moist, gas_logit_level=gas_level,
             u=rng.random((n, 6)), ep_len=rng.integers(p.ep_len_min, p.ep_len_max + 1, n), noise_sensor=rng.normal(0, 1, (n, 3)), v0=float(rng.uniform(0, p.vent_init_max)))
-    d.score = adaptive_score(d.X, d.session)
+    d.score = adaptive_score(d.X, d.session, res=res)
     return d
 
 
-def adaptive_score(X: np.ndarray, session: np.ndarray, win: int = 30, min_hist: int = 20) -> np.ndarray:
+def empirical_noise(rng, pr: dict, lens) -> np.ndarray:
+    """세션마다 실측 잔차 풀에서 같은 세션의 연속 구간(24변수 묶음)을 통째로 가져온다.
+    그 길이만큼 남은 실측 세션이 없으면 가장 긴 구간들을 이어 붙인다.
+    (30샷 블록 이어 붙이기는 경계마다 잔차 수준이 끊겨 사출속도 규칙 경고가 실측의 18배였음)"""
+    pool, remain = pr["resid"], pr["remain"]
+    out = []
+    for L in lens:
+        segs, need = [], L
+        while need > 0:
+            cand = np.where(remain >= need)[0]
+            if len(cand) == 0:
+                cand = np.where(remain == remain.max())[0]
+            s0 = int(rng.choice(cand))
+            k = min(need, int(remain[s0]))
+            segs.append(pool[s0:s0 + k]); need -= k
+        out.append(np.concatenate(segs))
+    return np.concatenate(out)
+
+
+def adaptive_score(X: np.ndarray, session: np.ndarray, win: int = 30, min_hist: int = 20, res=None) -> np.ndarray:
     """세션 적응형 급변 점수: 사이클 변수별 |값 − 직전 30샷 중앙값| / max(MAD, 기록 해상도)의 최댓값.
     직전 이력 20샷 미만이면 0 (판정 불가). 팀원 AE의 '세션 기준 비율'과 같은 역할의 단순 버전."""
     cols = [IDX[c] for c in CYCLE]
@@ -181,7 +233,7 @@ def adaptive_score(X: np.ndarray, session: np.ndarray, win: int = 30, min_hist: 
         for t in range(min_hist, len(ix)):
             h = Z[max(0, t - win):t]
             med = np.median(h, 0)
-            mad = np.maximum(np.median(np.abs(h - med), 0) * 1.4826, RES[cols])
+            mad = np.maximum(np.median(np.abs(h - med), 0) * 1.4826, (RES if res is None else res)[cols])
             out[ix[t]] = np.max(np.abs(Z[t] - med) / mad)
     return out
 
@@ -195,10 +247,10 @@ def defect_probs(d: Day, t: int, V: float, moist_t: bool | None = None, ep_left:
     p = d.p
     m = d.moist[t] if moist_t is None else moist_t
     lvl = _sigmoid(d.gas_logit_level[t]) * 2          # 세션 온도·속도 수준 배율 (평균 1)
-    g = (p.ep_gas * (ep_left > 0) + p.gas_base) * lvl + p.gas_moist * m
+    g = (p.ep_gas * (ep_left > 0) + p.gas_base * p.rh_rr ** d.rh) * lvl + p.gas_moist * m
     s = p.ep_short * (0 < ep_left <= p.ep_tail)
     a = p.a_short * d.a_event[t]
-    su = p.startup_p0 * np.exp(-d.pos[t] / p.startup_tau) * d.cold[t]
+    su = p.startup_p0 * np.exp(-d.since[t] / p.startup_tau) * d.restart_w[t]
     return np.array([min(g, 1), s, a, su, p.base_p])
 
 

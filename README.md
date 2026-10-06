@@ -12,9 +12,11 @@ python run_eval.py         # 모델 7종 보간 평가 + 외삽 확인 → outpu
 python run_eval.py --drop-rpm   # Average_Screw_RPM 제외 입력으로 같은 평가 → outputs/eval_no_rpm/
 python run_eval_unlabeled.py    # 비지도 모델 평가 (미라벨 학습, forward_all) → outputs/eval/unlabeled/
 python run_autoencoder.py  # 샷 단위 오토인코더(PyTorch): 보간으로 설정 선택 + 외삽 확인 → outputs/autoencoder/ (8코어 약 15분)
-python -m bench.sim gate   # 시뮬레이터 현실성 기준 (학습형 월드 모델 vs 실측) → outputs/bench/
-python -m bench.run        # 탐지 모델 시험: 실제 오경보율 + 고장 주입 감도 (모델 플러그인 bench/detectors.py)
-python -m bench.twin       # 실측 재생형 디지털 트윈: 불량 시나리오 위 검사 정책 비교
+python -m bench.sim gate   # 학습형 월드 모델 현실성 기준 (미통과 기록) → outputs/bench/
+python -m twin.profile     # 실험 환경(가상 사출기) 제품 프로필: 실측 보정 → outputs/twin/
+python -m bench.twin_gate  # 가상 사출기 현실성 기준
+python -m bench.run        # 실측: 오경보율 + 실측 세션 고장 주입 감도 (모델 플러그인 bench/detectors.py)
+python -m bench.lab        # 실험 환경: 모델 적용 · 검사 정책 · 불량 조건 (docs/10)
 python -m app.export_data  # 대시보드 데이터 → app/data/ , 실행: streamlit run app/streamlit_app.py
 python build_merged.py     # (선택) 병합데이터셋: 대회 파일 + 원본 메타 열, 외삽셋 → outputs/merged/
 ```
@@ -36,8 +38,9 @@ python build_merged.py     # (선택) 병합데이터셋: 대회 파일 + 원본
 ├── run_eval.py            평가 진입점 (분할 파일만 읽어 fold마다 학습·예측 → 지표 요약, 외삽 확인)
 ├── run_eval_unlabeled.py  비지도 모델을 미라벨로 학습해 forward_all로 평가
 ├── run_autoencoder.py     오토인코더 평가 진입점 (과거 생산 샷으로 학습, 보간 점수로 설정 선택, 외삽 확인)
-├── bench/                 시뮬레이터 시험 틀 (detectors 플러그인, sim 현실성 기준, run 오경보·감도, twin 운영 정책)
-├── app/                   Streamlit 디지털 트윈 대시보드 (app/data = 내보낸 작은 데이터, torch 불필요)
+├── twin/                  실험 환경: 데이터·배경지식 기반 가상 사출기 (sim, profile, policy)
+├── bench/                 모델 시험 틀 (detectors 플러그인, sim·twin_gate 현실성 기준, run 실측 시험, lab 가상 실험)
+├── app/                   Streamlit 대시보드: 운영(실측) + 실험 환경 (app/data = 내보낸 작은 데이터, torch 불필요)
 ├── build_merged.py        병합데이터셋 생성 (단독 실행, src/ 미사용. 열 설명은 docs/06)
 ├── CLAUDE.md              Claude Code 작업 규칙 (평가 가이드 준수, 설계안 먼저 승인)
 ├── requirements.txt       실행 확인된 패키지 버전 (Python 3.13.5)
@@ -61,7 +64,7 @@ python build_merged.py     # (선택) 병합데이터셋: 대회 파일 + 원본
 │   ├── 07_practical_pipeline.md   한계 정리, 불량 유형(A 급변 / B 에피소드), 실무 파이프라인 제안
 │   ├── 08_provided_data_results.md  제공 데이터 기준 평가 결과 (forward_all, 추가 실험 포함)
 │   ├── 09_world_model_and_factors.md  학습형 월드 모델과 공정값 밖 요소 검정
-│   ├── 10_simulator_pipeline.md   시뮬레이터 정비·모델 시험 틀·디지털 트윈·현장 파이프라인
+│   ├── 10_simulator_pipeline.md   실험 환경(가상 사출기)·모델 시험 틀·경보 운영·현장 파이프라인·선행 연구
 │   ├── 08_autoencoder.md          오토인코더 설계·선택 규칙·결과·한계, 확장 방법
 │   ├── guide/                     팀 합의 평가 설계 가이드와 평가지표 정의
 │   └── archive/                   이전 정리본과 이전 구성(라벨 5,230행)의 평가 결과

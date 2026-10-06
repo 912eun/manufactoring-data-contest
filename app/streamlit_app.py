@@ -1,11 +1,13 @@
-"""사출 공정 디지털 트윈 대시보드. streamlit run app/streamlit_app.py
+"""사출 공정 경보 운영 + 실험 환경(가상 사출기) 대시보드. streamlit run app/streamlit_app.py
 
-실측 생산 흐름(CN7·RG3 사출기 공정값·생산지시·습도)을 재생하고, 관측할 수 없는 불량 발생은 시나리오로 얹어
-탐지 모델 경고 → 검사 대상 선정까지의 현장 파이프라인을 보여 준다. 근거와 설정: bench/twin.py, docs/10_simulator_pipeline.md
+운영(실측)    : 실제 CN7·RG3 공정 흐름을 재생하며 탐지 모델 경고, 운영 규칙에 따른 검사 대기열, 실제 라벨을 보여 준다.
+실험 환경(twin): 데이터·배경지식 기반 가상 사출기(twin/sim.py + 제품 프로필)를 앱 안에서 돌려, 불량이 드물어 실측으로는
+                못 하는 실험(모델·정책·조건·센서)을 한다. 근거: docs/10_simulator_pipeline.md
 """
 import os
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -19,19 +21,23 @@ import pandas as pd  # noqa: E402
 import streamlit as st  # noqa: E402
 
 from bench import detectors as det  # noqa: E402
-from bench.scenario import MIX, after_order_mask, policies, score_with_injections, simulate_defects  # noqa: E402
 from src.config import FEATS  # noqa: E402
+from twin import sim as T  # noqa: E402
+from twin.policy import run_day  # noqa: E402
+from twin.profile import load as load_profile  # noqa: E402
 
-st.set_page_config(page_title="사출 공정 디지털 트윈", page_icon="🏭", layout="wide")
+st.set_page_config(page_title="사출 공정 경보·실험 환경", page_icon="🏭", layout="wide")
 
-BLUE, ORANGE, AQUA, YELLOW, RED = "#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e34948"
-GRAY = "#8a8984"
-POLICY_COLORS = {"P0 무작위(같은 검사량)": GRAY, "P1 경고": BLUE, "P2 경고+교체후50": ORANGE, "P3 P2+습도가중 무작위": AQUA}
-TYPE_KO = {"A": "A형 설비 급변(보임)", "startup": "초기형(교체 직후)", "hidden": "숨은형(가스 등, 안 보임)"}
+BLUE, ORANGE, AQUA, YELLOW, MAGENTA, VIOLET, RED, GRAY = "#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#4a3aa7", "#e34948", "#8a8984"
+INK2 = "#52514e"
 MODEL_KO = {"ae": "AE (팀원 모델 재구현, 임시)", "iforest": "Isolation Forest", "speed_rule": "사출속도 규칙"}
+PERIOD_KO = {"train": "모델 학습 30일", "unlabeled": "비라벨", "interp": "보간(제공 라벨)", "extrap": "외삽(10/27~)"}
+TYPE_KO = {"gas": "가스", "short_vent": "벤트 미성형", "short_machine": "설비 급변 미성형", "startup": "초기(기동·교체)", "sporadic": "산발"}
+TYPE_COLOR = {"가스": ORANGE, "벤트 미성형": MAGENTA, "설비 급변 미성형": RED, "초기(기동·교체)": YELLOW, "산발": GRAY}
+ORDER_RATE, RH_RR, ORDER_STARTUP = 0.005, 1.30, 0.1          # bench/lab.py와 같은 값
 
 
-# ---------------------------------------------------------------- 데이터·모델
+# ---------------------------------------------------------------- 공통
 @st.cache_data
 def load_timeline():
     t = pd.read_csv(DATA / "timeline.csv.gz", parse_dates=["ts"])
@@ -40,120 +46,105 @@ def load_timeline():
 
 @st.cache_resource
 def load_detector(name, prod):
-    train = pd.read_csv(DATA / f"train_{prod}.csv.gz", parse_dates=["ts"])
-    d = det.REGISTRY[name]().fit(train)
-    g = load_timeline()[prod]
-    d.base = np.concatenate([d.score(b[FEATS], np.zeros(len(b), int)) for _, b in g.groupby("session", sort=False)])
-    return d
+    return det.REGISTRY[name]().fit(pd.read_csv(DATA / f"train_{prod}.csv.gz", parse_dates=["ts"]))
 
 
 @st.cache_data
-def simulate(prod, model, rate, rr_h, rr_o, startup, n_after, rand_k, seed):
-    g = load_timeline()[prod].copy()
-    g["after_order"] = after_order_mask(g, 50)                     # 시나리오(참값)의 교체 후 구간은 50샷 고정
-    rng = np.random.default_rng(seed)
-    typ, inj = simulate_defects(g, rate, rng, rr_h, rr_o, startup)
-    d = load_detector(model, prod)
-    score = score_with_injections(g, d, inj) if inj else d.base
-    warn = np.nan_to_num(score) > d.thr
-    gp = g.assign(after_order=after_order_mask(g, n_after))         # 정책의 교체 후 검사 구간 (조정 가능)
-    sel = policies(gp, warn, rng, rand_k, rr_h)
-    out = g[["ts", "session", "lot", "rh", "Max_Injection_Speed"]].assign(
-        score=score, warn=warn, defect=typ, after_order=gp["after_order"].to_numpy(), **{k: v for k, v in sel.items()})
-    return out, float(d.thr), [(i, L, s) for i, L, s in inj]
+def real_scores(name, prod):
+    g, d = load_timeline()[prod], load_detector(name, prod)
+    s = np.concatenate([d.score(b[FEATS], np.zeros(len(b), int)) for _, b in g.groupby("session", sort=False)])
+    return s, float(d.thr)
 
 
-def policy_table(df):
-    rows = []
-    for pol in POLICY_COLORS:
-        sel = df[pol].to_numpy()
-        bad = df["defect"].to_numpy() != ""
-        r = {"정책": pol, "검사량 %": 100 * sel.mean(), "검출 %": 100 * sel[bad].mean() if bad.any() else np.nan}
-        for t, ko in TYPE_KO.items():
-            k = df["defect"].to_numpy() == t
-            r[ko] = 100 * sel[k].mean() if k.any() else np.nan
-        rows.append(r)
-    return pd.DataFrame(rows)
+def after_order(g, n):
+    new = g["lot"].ne(g["lot"].shift()) & g["lot"].shift().notna()
+    f = np.zeros(len(g), bool)
+    for i in np.where(new)[0]:
+        f[i:i + n] = True
+    return f
 
 
-# ---------------------------------------------------------------- 사이드바
 with st.sidebar:
-    st.header("설정")
+    st.header("공통 설정")
     prod = st.selectbox("제품", ["CN7", "RG3"])
     model = st.selectbox("탐지 모델", list(det.REGISTRY), format_func=lambda m: MODEL_KO.get(m, m))
-    st.caption("최종 모델이 정해지면 bench/detectors.py의 REGISTRY에 추가하면 여기에 나타납니다.")
-    st.subheader("불량 시나리오 (가정)")
-    rate = st.select_slider("전체 불량률", [0.005, 0.01, 0.02, 0.05], value=0.01, format_func=lambda v: f"{v:.1%}")
-    rr_h = st.slider("습도 1SD당 상대위험", 1.0, 2.0, 1.30, 0.05, help="데이터: 다른 제품 694로트에서 1.30 (구간 1.06~1.63)")
-    rr_o = st.slider("생산지시 교체 후 50샷 상대위험", 1.0, 5.0, 3.0, 0.5, help="데이터: 우리 불량 오즈비 3.0~3.7 (사건 적음, 기술 통계)")
-    startup = st.checkbox("초기형 불량 있음 (교체 직후)", True)
-    st.subheader("검사 정책")
-    n_after = st.slider("교체 후 검사 샷 수", 0, 100, 50, 10)
-    rand_k = st.slider("습도 가중 무작위 검사 %", 0.0, 10.0, 2.0, 0.5) / 100
-    seed = st.number_input("시드", 0, 999, 0)
+    st.caption("최종 모델이 정해지면 bench/detectors.py의 REGISTRY에 추가하면 모든 화면에 나타납니다.")
 
-df, thr, inj = simulate(prod, model, rate, rr_h, rr_o, startup, n_after, rand_k, int(seed))
+st.title("사출 공정 경보 운영 · 실험 환경")
+tab_ops, tab_lab, tab_res, tab_about = st.tabs(["운영 (실측)", "실험 환경 (가상 사출기)", "검증·실험 결과", "파이프라인 · 모델 연결"])
 
-st.title("사출 공정 디지털 트윈")
-st.caption("실측 공정 흐름 재생 + 불량 시나리오 → 탐지 모델 경고 → 검사 대상 선정. 불량 발생 규칙은 데이터에서 온 방향·크기를 쓴 **가정**입니다.")
-tab_live, tab_policy, tab_bench, tab_about = st.tabs(["라이브 재생", "정책 비교", "검증 결과", "파이프라인 · 모델 연결"])
+# ---------------------------------------------------------------- 운영 (실측)
+with tab_ops:
+    st.caption("실제 공정 흐름을 재생합니다. 불량 표시는 **실제 라벨**이며 라벨이 있는 구간(보간·외삽)에만 있습니다.")
+    g_all = load_timeline()[prod].copy()
+    score, thr = real_scores(model, prod)
+    g_all["score"], g_all["warn"] = score, np.nan_to_num(score) > thr
+    c1, c2, c3 = st.columns(3)
+    n_after = c1.slider("생산지시 교체 후 검사 샷 수", 0, 100, 50, 10, key="ops_n")
+    rand_k = c2.slider("습도 가중 무작위 검사 %", 0.0, 10.0, 2.0, 0.5, key="ops_k") / 100
+    seed = c3.number_input("무작위 시드", 0, 999, 0, key="ops_seed")
+    rng = np.random.default_rng(int(seed))
+    alarm = g_all["warn"].to_numpy().copy()
+    for i in np.where(g_all["warn"])[0]:
+        alarm[i:i + 3] = True
+    g_all["after_order"] = after_order(g_all, n_after)
+    g_all["random"] = rng.random(len(g_all)) < rand_k * RH_RR ** g_all["rh"].to_numpy()
+    g_all["inspect"] = alarm | g_all["after_order"] | g_all["random"]
+    g_all["reason_insp"] = np.select([alarm, g_all["after_order"], g_all["random"]], ["모델 경고", "생산지시 교체 후", "습도 가중 무작위"], "")
 
-# ---------------------------------------------------------------- 라이브 재생
-with tab_live:
-    sess = df.groupby("session").agg(start=("ts", "min"), shots=("ts", "size"), defects=("defect", lambda x: (x != "").sum()),
-                                     warns=("warn", "sum")).reset_index()
+    rows = []
+    for per, b in g_all.groupby("period"):
+        good, bad = b["y"] == 0, b["y"] == 1
+        rows.append({"구간": PERIOD_KO[per], "샷": len(b), "경고 %": 100 * b["warn"].mean(), "검사 %": 100 * b["inspect"].mean(),
+                     "라벨 양품 오경보 %": 100 * b.loc[good, "warn"].mean() if good.any() else np.nan,
+                     "불량(라벨)": int(bad.sum()), "검사로 잡힌 불량": int((bad & b["inspect"]).sum()) if bad.any() else np.nan})
+    st.dataframe(pd.DataFrame(rows).round(2), hide_index=True, use_container_width=True)
+    st.caption("'모델 학습 30일' 구간은 모델이 학습한 데이터라 경고율이 낙관적입니다.")
+
+    sess = g_all.groupby("session").agg(start=("ts", "min"), shots=("ts", "size"), period=("period", lambda x: x.mode()[0]),
+                                        defects=("y", lambda x: int((x == 1).sum())), warns=("warn", "sum")).reset_index()
     sess = sess[sess["shots"] >= 60]
-    labels = {r.session: f"{r.start:%m-%d %H:%M} · {r.shots}샷 · 불량 {r.defects} · 경고 {r.warns}" for r in sess.itertuples()}
+    labels = {r.session: f"{r.start:%m-%d %H:%M} · {PERIOD_KO[r.period]} · {r.shots}샷 · 실제 불량 {r.defects} · 경고 {r.warns}" for r in sess.itertuples()}
     pick = st.selectbox("세션 (가동 구간)", list(labels), format_func=labels.get,
-                        index=int(np.argmax(sess["defects"].to_numpy() + 3 * sess["warns"].to_numpy())))
-    g = df[df["session"] == pick].reset_index(drop=True)
+                        index=int(np.argmax(3 * sess["defects"].to_numpy() + sess["warns"].to_numpy())))
+    g = g_all[g_all["session"] == pick].reset_index(drop=True)
     g["shot"] = np.arange(len(g))
-    WMAX = 600
-    if len(g) > WMAX:
-        ev = np.where((g["defect"] != "") | g["warn"])[0]
-        c0 = int(np.clip((ev[0] if len(ev) else 0) - 100, 0, len(g) - WMAX))
-        a = st.slider("재생 구간 시작 샷 (세션이 길어 600샷씩 재생)", 0, len(g) - WMAX, c0, 50)
-        g = g.iloc[a:a + WMAX].reset_index(drop=True)
-    pol = st.radio("검사 정책", list(POLICY_COLORS), index=3, horizontal=True)
-    c1, c2, c3 = st.columns([1, 1, 2])
-    speed = c1.select_slider("재생 속도 (샷/초)", [5, 10, 25, 50, 100], value=25)
-    reveal = c2.toggle("불량 정답 표시", True)
-    play = c3.button("▶ 재생", type="primary")
-
-    kpi = st.empty()
-    chart_box = st.empty()
-    queue_box = st.empty()
+    if len(g) > 600:
+        ev = np.where((g["y"] == 1) | g["warn"])[0]
+        a = st.slider("재생 구간 시작 샷 (600샷씩)", 0, len(g) - 600, int(np.clip((ev[0] if len(ev) else 0) - 100, 0, len(g) - 600)), 50)
+        g = g.iloc[a:a + 600].reset_index(drop=True)
+    cc1, cc2 = st.columns([1, 3])
+    speed = cc1.select_slider("재생 속도 (샷/초)", [5, 10, 25, 50, 100], value=25)
+    play = cc2.button("▶ 재생", type="primary")
+    kpi, chart_box, queue_box = st.empty(), st.empty(), st.empty()
 
     def draw(n):
         h = g.iloc[:n]
-        sel = h[pol].to_numpy()
-        bad = h["defect"].to_numpy() != ""
+        bad = (h["y"] == 1).to_numpy()
         k = kpi.columns(4)
         k[0].metric("진행", f"{n}/{len(g)}샷")
         k[1].metric("경고", int(h["warn"].sum()))
-        k[2].metric("검사", f"{int(sel.sum())}샷 ({100 * sel.mean():.1f}%)" if n else "0")
-        k[3].metric("불량 검출", f"{int((sel & bad).sum())}/{int(bad.sum())}" if reveal else "숨김")
-        base = alt.Chart(h).encode(x=alt.X("shot:Q", title="샷 (세션 안 번호)", scale=alt.Scale(domain=[int(g["shot"].min()), int(g["shot"].max())])))
+        k[2].metric("검사", f"{int(h['inspect'].sum())}샷 ({100 * h['inspect'].mean():.1f}%)")
+        k[3].metric("실제 불량 검출", f"{int((bad & h['inspect'].to_numpy()).sum())}/{int(bad.sum())}")
+        x = alt.X("shot:Q", title="샷 (세션 안 번호)", scale=alt.Scale(domain=[int(g["shot"].min()), int(g["shot"].max())]))
+        base = alt.Chart(h).encode(x=x)
         y = alt.Y("score:Q", title="탐지 점수", scale=alt.Scale(type="symlog"))
-        line = base.mark_line(color=BLUE, strokeWidth=2).encode(y=y, tooltip=["shot", "ts", alt.Tooltip("score", format=".2f")])
-        rule = alt.Chart(pd.DataFrame({"thr": [thr]})).mark_rule(color=GRAY, strokeDash=[4, 4]).encode(y="thr:Q")
-        warn_pts = base.transform_filter("datum.warn").mark_point(color=ORANGE, size=80, filled=True, stroke="white", strokeWidth=2).encode(y=y)
-        layers = [line, rule, warn_pts]
-        insp = h[h[pol]].assign(lane="검사")
-        layers_b = [alt.Chart(insp).mark_tick(color=AQUA, thickness=2).encode(x="shot:Q", y=alt.Y("lane:N", title=None))]
-        if reveal:
-            dd = h[h["defect"] != ""].assign(lane="불량", 유형=lambda x: x["defect"].map(TYPE_KO))
-            layers_b.append(alt.Chart(dd).mark_tick(color=RED, thickness=2).encode(x="shot:Q", y="lane:N", tooltip=["shot", "유형"]))
-        oo = h[h["after_order"]].assign(lane="교체 후")
-        layers_b.append(alt.Chart(oo).mark_tick(color=YELLOW, thickness=2).encode(x="shot:Q", y="lane:N"))
-        lanes = alt.layer(*layers_b).properties(height=90)
+        top = alt.layer(base.mark_line(color=BLUE, strokeWidth=2).encode(y=y, tooltip=["shot", "ts", alt.Tooltip("score", format=".2f")]),
+                        alt.Chart(pd.DataFrame({"thr": [thr]})).mark_rule(color=GRAY, strokeDash=[4, 4]).encode(y="thr:Q"),
+                        base.transform_filter("datum.warn").mark_point(color=ORANGE, size=80, filled=True, stroke="white", strokeWidth=2).encode(y=y)
+                        ).properties(height=220)
+        lanes = pd.concat([h[h["after_order"]].assign(lane="교체 후"), h[h["inspect"]].assign(lane="검사"),
+                           h[h["y"] == 1].assign(lane="실제 불량")])
+        lane = alt.Chart(lanes).mark_tick(thickness=2).encode(
+            x=x, y=alt.Y("lane:N", title=None, sort=["교체 후", "검사", "실제 불량"]),
+            color=alt.Color("lane:N", scale=alt.Scale(domain=["교체 후", "검사", "실제 불량"], range=[YELLOW, AQUA, RED]), legend=None),
+            tooltip=["shot", "lane", "reason"]).properties(height=90)
         spd = base.mark_line(color=GRAY, strokeWidth=1.5).encode(y=alt.Y("Max_Injection_Speed:Q", title="최대 사출속도", scale=alt.Scale(zero=False))).properties(height=110)
-        chart_box.altair_chart(alt.vconcat(alt.layer(*layers).properties(height=230), lanes, spd).resolve_scale(x="shared"), use_container_width=True)
-        q = h[h[pol]].tail(8).copy()
+        chart_box.altair_chart(alt.vconcat(top, lane, spd).resolve_scale(x="shared"), use_container_width=True)
+        q = h[h["inspect"]].tail(8)
         if len(q):
-            q["사유"] = np.where(q["warn"], "모델 경고", np.where(q["after_order"], "생산지시 교체 후", "습도 가중 무작위/경고 직후"))
-            q["결과"] = np.where(q["defect"] != "", q["defect"].map(TYPE_KO), "양품") if reveal else "?"
-            queue_box.dataframe(q[["shot", "ts", "사유", "결과"]].iloc[::-1].rename(columns={"shot": "샷", "ts": "시각"}),
+            q = q.assign(결과=np.where(q["y"] == 1, q["reason"].fillna("불량"), np.where(q["y"] == 0, "양품", "라벨 없음")))
+            queue_box.dataframe(q[["shot", "ts", "reason_insp", "결과"]].iloc[::-1].rename(columns={"shot": "샷", "ts": "시각", "reason_insp": "검사 사유"}),
                                 hide_index=True, use_container_width=True)
 
     if play:
@@ -162,71 +153,171 @@ with tab_live:
             draw(n)
             time.sleep(step / speed)
     draw(len(g))
-    st.caption("파란 선 = 탐지 점수(세션 적응형), 점선 = 임계(학습 30일 안에서만 결정), 주황 점 = 경고. "
-               "아래 띠: 노랑 = 생산지시 교체 후, 초록 = 검사 대상, 빨강 = 시나리오 불량.")
+    st.caption("파란 선 = 탐지 점수, 점선 = 임계(학습 30일 안에서만 결정), 주황 점 = 경고. 검사 = 경고 샷과 다음 2샷 + 교체 후 N샷 + 습도 가중 무작위.")
 
-# ---------------------------------------------------------------- 정책 비교
-with tab_policy:
-    n_seed = st.slider("반복 횟수 (시드)", 5, 40, 10, 5)
-    tabs = [policy_table(simulate(prod, model, rate, rr_h, rr_o, startup, n_after, rand_k, s)[0]) for s in range(n_seed)]
-    allt = pd.concat(tabs)
-    m = allt.groupby("정책", sort=False).mean().reset_index()
-    lo = allt.groupby("정책", sort=False)["검출 %"].quantile(0.05).to_numpy()
-    hi = allt.groupby("정책", sort=False)["검출 %"].quantile(0.95).to_numpy()
-    m["5%"], m["95%"] = lo, hi
-    st.subheader(f"{prod} · {MODEL_KO.get(model, model)} · 시드 {n_seed}회 평균")
-    cd = pd.DataFrame({"policy": m["정책"], "catch": m["검출 %"], "insp": m["검사량 %"], "lo": lo, "hi": hi})
-    cd["label"] = [f"{c:.1f}% (검사 {i:.1f}%)" for c, i in zip(cd["catch"], cd["insp"])]
-    ysc = alt.Y("policy:N", sort=list(POLICY_COLORS), title=None, axis=alt.Axis(labelLimit=260))
+# ---------------------------------------------------------------- 실험 환경 (twin)
+POLICIES = {
+    "P0 무작위(P3와 같은 검사량)": None,
+    "P1 경고+앞뒤10": dict(retro_n=10),
+    "P2 P1+교체·기동후30": dict(retro_n=10, startup_n=30),
+    "P3 P2+습도가중 무작위1%": dict(retro_n=10, startup_n=30, r_rand=0.01, rand_rh=RH_RR),
+    "P4 P3+추가 센서": dict(retro_n=10, startup_n=30, r_rand=0.01, rand_rh=RH_RR, sensor_insp=(1.1, -0.5)),
+}
+POL_COLORS = [GRAY, BLUE, ORANGE, AQUA, VIOLET]
+
+
+@st.cache_data(show_spinner="가상 사출기 실행 중…")
+def run_twin(prod, model, n_days, seed, rh_z, order_x, vent_x, speed_off, temp_off, a_x):
+    pr = load_profile(DATA / f"profile_{prod}.npz")
+    base = T.Params()
+    p = replace(base, profile=pr, order_rate=ORDER_RATE * order_x, rh_rr=RH_RR, order_startup=ORDER_STARTUP, rh_z=rh_z,
+                vent_rate=base.vent_rate * vent_x, speed_offset=speed_off, temp_offset=temp_off, a_rate=base.a_rate * a_x)
+    d_ = load_detector(model, prod)
+    rng = np.random.default_rng(seed)
+    rows, first = [], None
+    for k in range(n_days):
+        d = T.generate_day(rng, p)
+        X = pd.DataFrame(d.X, columns=T.FEATS)
+        sc = np.nan_to_num(d_.score(X, d.session), nan=0.0)
+        truth = run_day(d, {})["_defect"]
+        d.score = sc
+        res = {}
+        for name, pol in POLICIES.items():
+            if pol is not None:
+                res[name] = run_day(d, {"thr": d_.thr, **pol}, np.random.default_rng(k))
+        vol = res["P3 P2+습도가중 무작위1%"]["inspected"] / len(X)
+        d.score = np.zeros(len(X))
+        res["P0 무작위(P3와 같은 검사량)"] = run_day(d, {"r_rand": vol}, np.random.default_rng(k))
+        for name, o in res.items():
+            rows.append({"day": k, "policy": name, "shots": o["shots"], "inspected": o["inspected"], "defects": o["defects"],
+                         **{f"n_{t}": o[f"n_{t}"] for t in T.DEFECT_TYPES}, **{f"found_{t}": o[f"found_{t}"] for t in T.DEFECT_TYPES}})
+        if k == 0:
+            typ = np.array([""] * len(X), dtype=object)
+            for j, t in enumerate(T.DEFECT_TYPES):
+                typ[truth[:, j] & (typ == "")] = TYPE_KO[t]
+            first = pd.DataFrame({"shot": np.arange(len(X)), "score": sc, "vent": d.v0 + p.vent_rate * np.arange(len(X)),
+                                  "moist": d.moist, "order": d.order, "defect": typ,
+                                  "inspect_P3": res["P3 P2+습도가중 무작위1%"]["_inspected"], "inspect_P4": res["P4 P3+추가 센서"]["_inspected"]})
+    return pd.DataFrame(rows), first, float(d_.thr)
+
+
+with tab_lab:
+    st.caption("데이터로 보정하고(세션 구조·실측 잔차·해상도) 문헌 메커니즘(벤트 막힘 → 가스 에피소드 → 벤트 미성형, 수분, 설비 급변, "
+               "냉간 기동·생산지시 교체)을 넣은 **가상 사출기**입니다. 숨은 상태와 불량의 참값을 알 수 있어서, 실측으로는 못 하는 비교를 합니다. "
+               "불량 크기는 가정이므로 **방향과 상대 비교**로 읽으세요.")
+    c = st.columns(4)
+    rh_z = c[0].slider("그날 습도 (z)", -2.0, 2.0, 0.0, 0.5)
+    order_x = c[1].slider("생산지시 교체 빈도 ×", 0.0, 3.0, 1.0, 0.5)
+    vent_x = c[2].slider("벤트 막힘 속도 ×", 0.5, 3.0, 1.0, 0.25)
+    a_x = c[3].slider("설비 급변 빈도 ×", 0.0, 5.0, 1.0, 0.5)
+    c = st.columns(4)
+    speed_off = c[0].slider("사출속도 설정 이동 (SD)", -1.0, 1.0, 0.0, 0.5)
+    temp_off = c[1].slider("용융온도 설정 이동 (SD)", -1.0, 1.0, 0.0, 0.5)
+    n_days = c[2].slider("가상 일수 (하루 1,300샷)", 3, 30, 10)
+    tseed = c[3].number_input("시드", 0, 999, 0, key="twin_seed")
+    df, first, tthr = run_twin(prod, model, n_days, int(tseed), rh_z, order_x, vent_x, speed_off, temp_off, a_x)
+
+    g = df.groupby("policy", sort=False).sum(numeric_only=True)
+    t = pd.DataFrame({"검사량 %": 100 * g["inspected"] / g["shots"],
+                      "검출 %": 100 * g[[f"found_{x}" for x in T.DEFECT_TYPES]].sum(1) / g["defects"].replace(0, np.nan)})
+    for x in T.DEFECT_TYPES:
+        t[TYPE_KO[x]] = 100 * g[f"found_{x}"] / g[f"n_{x}"].replace(0, np.nan)
+    t = t.reindex(list(POLICIES))
+    t.index.name = "정책"
+    t = t.reset_index()
+    tot = g.iloc[0]
+    nd = max(tot["defects"], 1)
+    m = st.columns(4)
+    m[0].metric("불량률", f"{1000 * tot['defects'] / tot['shots']:.1f} / 1000샷")
+    m[1].metric("가스·벤트 미성형 (안 보임)", f"{(tot['n_gas'] + tot['n_short_vent']) / nd:.0%}")
+    m[2].metric("설비 급변 미성형 (보임)", f"{tot['n_short_machine'] / nd:.0%}")
+    m[3].metric("초기(기동·교체)", f"{tot['n_startup'] / nd:.0%}")
+
+    cd = pd.DataFrame({"policy": t["정책"], "catch": t["검출 %"], "insp": t["검사량 %"]})
+    cd["label"] = [f"{c_:.1f}% (검사 {i:.1f}%)" for c_, i in zip(cd["catch"], cd["insp"])]
+    ysc = alt.Y("policy:N", sort=list(POLICIES), title=None, axis=alt.Axis(labelLimit=260))
     bars = alt.Chart(cd).mark_bar(cornerRadiusEnd=4).encode(
-        y=ysc, x=alt.X("catch:Q", title="불량 검출 % (시드 평균, 가는 선 = 5~95%)", scale=alt.Scale(domain=[0, 100])),
-        color=alt.Color("policy:N", scale=alt.Scale(domain=list(POLICY_COLORS), range=list(POLICY_COLORS.values())), legend=None),
-        tooltip=[alt.Tooltip("policy:N", title="정책"), alt.Tooltip("insp:Q", title="검사량 %", format=".1f"),
-                 alt.Tooltip("catch:Q", title="검출 %", format=".1f")])
-    err = alt.Chart(cd).mark_rule(color="#52514e", strokeWidth=1.5).encode(y=ysc, x="lo:Q", x2="hi:Q")
-    lab = alt.Chart(cd).mark_text(align="left", dx=6, color="#52514e").encode(y=ysc, x="hi:Q", text="label:N")
-    st.altair_chart((bars + err + lab).properties(height=200), use_container_width=True)
-    st.dataframe(m.drop(columns=["5%", "95%"]).round(1), hide_index=True, use_container_width=True)
-    st.info("P0는 P3와 같은 검사량의 무작위 검사입니다. 사이드바에서 '교체 후 상대위험'을 1로, '초기형'을 끄면 "
-            "정책 이득이 대부분 사라집니다 → 이득의 근원은 생산지시 교체 직후 불량 집중이라는 가정이고, 현장 기록으로 확인해야 합니다.")
+        y=ysc, x=alt.X("catch:Q", title="불량 검출 %", scale=alt.Scale(domain=[0, 100])),
+        color=alt.Color("policy:N", scale=alt.Scale(domain=list(POLICIES), range=POL_COLORS), legend=None),
+        tooltip=[alt.Tooltip("policy:N", title="정책"), alt.Tooltip("insp:Q", title="검사량 %", format=".1f"), alt.Tooltip("catch:Q", title="검출 %", format=".1f")])
+    lab = alt.Chart(cd).mark_text(align="left", dx=6, color=INK2).encode(y=ysc, x="catch:Q", text="label:N")
+    st.altair_chart((bars + lab).properties(height=210), use_container_width=True)
+    st.dataframe(t.round(1), hide_index=True, use_container_width=True)
 
-# ---------------------------------------------------------------- 검증 결과
-with tab_bench:
+    st.subheader("가상 하루 들여다보기 (1일차)")
+    x = alt.X("shot:Q", title="샷")
+    b = alt.Chart(first).encode(x=x)
+    vent = b.mark_line(color=VIOLET, strokeWidth=2).encode(y=alt.Y("vent:Q", title="벤트 막힘 (숨은 상태)")).properties(height=110)
+    scr = alt.layer(b.mark_line(color=BLUE, strokeWidth=1.5).encode(y=alt.Y("score:Q", title="탐지 점수", scale=alt.Scale(type="symlog"))),
+                    alt.Chart(pd.DataFrame({"thr": [tthr]})).mark_rule(color=GRAY, strokeDash=[4, 4]).encode(y="thr:Q")).properties(height=140)
+    ev = pd.concat([first[first["defect"] != ""].assign(lane="불량", kind=lambda d: d["defect"]),
+                    first[first["moist"]].assign(lane="수분 이상", kind="수분 이상"),
+                    first[first["order"]].assign(lane="생산지시 교체", kind="생산지시 교체"),
+                    first[first["inspect_P3"]].assign(lane="검사 P3", kind="검사"),
+                    first[first["inspect_P4"]].assign(lane="검사 P4(센서)", kind="검사")])
+    dom = list(TYPE_COLOR) + ["수분 이상", "생산지시 교체", "검사"]
+    rngc = list(TYPE_COLOR.values()) + [BLUE, YELLOW, AQUA]
+    lanes = alt.Chart(ev).mark_tick(thickness=2).encode(
+        x=x, y=alt.Y("lane:N", title=None, sort=["불량", "수분 이상", "생산지시 교체", "검사 P3", "검사 P4(센서)"]),
+        color=alt.Color("kind:N", scale=alt.Scale(domain=dom, range=rngc), title="표시"), tooltip=["shot", "kind"]).properties(height=150)
+    st.altair_chart(alt.vconcat(vent, scr, lanes).resolve_scale(x="shared"), use_container_width=True)
+    st.caption("벤트 막힘은 청소 없이 하루 동안 쌓입니다. 막힘이 높아지면 가스 에피소드가 잦아지고 끝무렵 벤트 미성형이 납니다. "
+               "공정값 탐지 점수에는 나타나지 않고, 추가 센서(벤트 가스 압력·캐비티 압력) 정책 P4에서 잡힙니다.")
+
+# ---------------------------------------------------------------- 검증·실험 결과
+with tab_res:
     st.subheader("1. 시뮬레이터 현실성 기준 (생성/실측 비율, 0.5~2배면 통과)")
-    g_ = pd.read_csv(DATA / "sim_gate.csv")
-    st.dataframe(g_[["product", "sim", "G1_spread_ratio", "G3_jump_ratio", "G2_ae_ratio", "G2_iforest_ratio", "G2_speed_rule_ratio", "pass"]].round(2),
+    st.markdown("**학습형 월드 모델 (GRU)**: 되돌림·해상도 반올림 후에도 급변·경고 패턴 미재현 → 실험 환경으로 쓰지 않음")
+    sg = pd.read_csv(DATA / "sim_gate.csv")
+    st.dataframe(sg[["product", "sim", "G1_spread_ratio", "G3_jump_ratio", "G2_ae_ratio", "G2_iforest_ratio", "G2_speed_rule_ratio", "pass"]].round(2),
                  hide_index=True, use_container_width=True)
-    st.caption("학습형 월드 모델은 되돌림·해상도 반올림 후 흔들림은 맞췄지만(1.0배) 급변·경고 패턴을 재현하지 못해 미통과 → 실측 재생형을 사용.")
-    st.subheader("2. 실제 양품 오경보율과 불량 유형별 경고 (보간 = 제공 기간, 외삽 = 10/27~11/06)")
+    st.markdown("**데이터·배경지식 기반 가상 사출기 (twin)**: 첫 라벨 이후 실측 대비. 흔들림·급변은 맞고, 경고율 차이는 "
+                "잔차를 가져온 기간과 확인 기간 사이의 공정 변화가 큼 (잔차 기간 실측 대비로는 0.4~0.6배)")
+    tg = pd.read_csv(DATA / "twin_gate.csv")
+    st.dataframe(tg[["product", "sim", "G1_spread", "G3_jump", "G2_ae", "G2_iforest", "G2_speed_rule", "pass"]].round(2), hide_index=True, use_container_width=True)
+    st.subheader("2. 실측: 양품 오경보율과 불량 유형별 경고")
     e1 = pd.read_csv(DATA / "e1_falsealarm.csv").rename(columns={
         "product": "제품", "period": "구간", "model": "모델", "good_shots": "양품 샷", "undecided_%": "판정불가 %",
         "false_alarm_%": "오경보 %", "defects": "불량 샷", "defects_warned": "경고된 불량"}).replace({"interp": "보간", "extrap": "외삽"})
     st.dataframe(e1.round(2), hide_index=True, use_container_width=True)
-    st.caption("RG3 외삽은 양품 14샷·판정불가 58%라 오경보율을 판단할 수 없습니다.")
     st.dataframe(pd.read_csv(DATA / "e1_by_reason.csv").pivot_table(index=["product", "period", "reason"], columns="model", values="warned", aggfunc="first"),
                  use_container_width=True)
-    st.subheader("3. 고장 주입 감도 (실측 정상 세션 + 10/16 급변 패턴, ×1 = 실제 크기)")
+    st.subheader("3. 실측 정상 세션 고장 주입 감도 (×1 = 10/16 실제 급변 크기)")
     e2 = pd.read_csv(DATA / "e2_inject.csv")
     st.altair_chart(alt.Chart(e2).mark_line(point=alt.OverlayMarkDef(size=60, filled=True), strokeWidth=2).encode(
-        x=alt.X("scale:O", title="주입 크기 (×10/16 사건)"), y=alt.Y("within2:Q", title="2샷 안 검출 비율", axis=alt.Axis(format="%")),
-        color=alt.Color("model:N", scale=alt.Scale(domain=list(MODEL_KO)[:3], range=[BLUE, ORANGE, AQUA]), title="모델"),
-        column=alt.Column("product:N", title=None), tooltip=["product", "model", "scale", alt.Tooltip("within2", format=".0%")]
-    ).properties(width=300, height=220))
-    st.caption("주의: 주입 패턴이 사출속도 +5.3 위주라 사출속도 규칙에 유리한 시험입니다. 감도는 실제 Recall이 아닙니다. "
-               "가스는 공정값 흔적이 없어 주입할 패턴이 없습니다(실제 가스 33샷 중 경고 0~2).")
+        x=alt.X("scale:O", title="주입 크기"), y=alt.Y("within2:Q", title="2샷 안 검출", axis=alt.Axis(format="%")),
+        color=alt.Color("model:N", scale=alt.Scale(domain=list(MODEL_KO), range=[BLUE, ORANGE, AQUA]), title="모델"),
+        column=alt.Column("product:N", title=None)).properties(width=300, height=200))
+    st.caption("주입 패턴이 사출속도 위주라 사출속도 규칙에 유리한 시험입니다. 감도는 실제 Recall이 아닙니다.")
+    st.subheader("4. 실험 환경 결과 (제품당 가상 150일, 조건 실험 100일)")
+    st.markdown("**모델 적용: 불량 유형별 '그 샷~다음 2샷 안 경고' 비율**")
+    st.dataframe(pd.read_csv(DATA / "lab_models.csv").round(2), hide_index=True, use_container_width=True)
+    st.markdown("**정책: 같은 검사량 무작위 대비 검출 차이 (%p, 하루 부트스트랩 5~95%)**")
+    st.dataframe(pd.read_csv(DATA / "lab_policy_gain.csv").round(1), hide_index=True, use_container_width=True)
+    st.markdown("**조건 실험: 하나씩 바꿨을 때 불량률(1,000샷당)과 P2 정책 검출 (선택한 모델)**")
+    lc = pd.read_csv(DATA / "lab_conditions.csv")
+    st.dataframe(lc[lc["model"] == model].drop(columns="model").round(2), hide_index=True, use_container_width=True)
 
 # ---------------------------------------------------------------- 파이프라인
 with tab_about:
     st.markdown("""
+### 두 축
+| | 운영 (실측) | 실험 환경 (가상 사출기) |
+|---|---|---|
+| 목적 | 실제 경보·검사 운영, 실제 오경보 측정 | 불량이 드물어 실측으로 못 하는 실험: 모델 비교, 새 정책, 불량에 영향을 주는 조건, 추가 센서 효과 |
+| 데이터 | CN7·RG3 실측 흐름과 실제 라벨 | 실측 보정(세션 구조·잔차·해상도) + 문헌 메커니즘 + 데이터에서 확인된 외부 요인(습도·생산지시 교체) |
+| 결과의 성격 | 실제 성능 (사건 수가 적음) | 가정의 결과 (방향·상대 비교) |
+
 ### 현장 파이프라인
 | 단계 | 입력 | 처리 | 출력 → 현장 조치 |
 |---|---|---|---|
-| ① 수집 | 사출기 24개 공정값, 생산지시(lot), 외기 습도 | 기록 해상도·단위 검문(전처리 P1~P13) | 정제 샷 흐름 |
-| ② 샷 경고 | 정제 샷 | 탐지 모델 점수 ÷ 같은 세션 직전 30샷 중앙값 | 임계 초과 → 그 샷과 다음 2샷 검사 |
-| ③ 운영 규칙 | 생산지시 교체 기록 | 교체 후 N샷 표시 | 교체 직후 전수/강화 검사 |
-| ④ 위험 가중 | 습도(로트 위험 RR 1.30/SD) | 무작위 검사 비율 × RR^습도z | 습한 날 표본 검사 확대 |
+| ① 수집·검문 | 사출기 24개 공정값, 생산지시, 외기 습도 | 단위·해상도·다른 기록 흐름 검문 | 정제 샷 흐름 |
+| ② 샷 경고 | 정제 샷 | 탐지 모델 점수 > 임계 | 그 샷과 다음 2샷 검사 |
+| ③ 운영 규칙 | 생산지시 교체·재가동 | 교체 후 N샷 표시 | 교체 직후 강화 검사 |
+| ④ 위험 가중 | 습도 | 무작위 검사 비율 × 1.30^습도z | 습한 날 표본 검사 확대 |
 | ⑤ 검사 대기열 | ②~④ | 사유별 우선순위 | 검사자 화면 |
-| ⑥ 피드백 | 검사 결과 | 불량 유형 기록 → 재학습·규칙 검증 | 모델·규칙 갱신 |
+| ⑥ 피드백 | 검사 결과·불량 유형 | 실험 환경 가정 갱신, 모델 재학습 | 규칙·모델 갱신 |
+| ⑦ 추가 센서 | 캐비티 압력, 벤트 가스, 건조기 이슬점 | 숨은 불량(가스·벤트 미성형) 관측 | 실험 환경에서 효과를 먼저 확인 |
 
 ### 최종 모델 연결 방법
 ```python
@@ -238,5 +329,5 @@ class FinalModel(Detector):
         return lambda X: m.anomaly_score(X)   # 클수록 위험
 REGISTRY["final"] = FinalModel
 ```
-그 다음 `python -m bench.run --models=final`, `python -m bench.twin --models=final`, `python -m app.export_data`.
+그 다음 `python -m bench.run --models=final`, `python -m bench.lab --models=final`, `python -m app.export_data`.
 """)
