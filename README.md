@@ -11,6 +11,11 @@ python run_splits.py       # 평가 분할 (forward / forward_all / block_out / 
 python run_eval.py         # 모델 7종 보간 평가 + 외삽 확인 → outputs/eval/ (약 1분)
 python run_eval.py --drop-rpm   # Average_Screw_RPM 제외 입력으로 같은 평가 → outputs/eval_no_rpm/
 python run_eval_unlabeled.py    # 비지도 모델 평가 (미라벨 학습, forward_all) → outputs/eval/unlabeled/
+python run_autoencoder.py  # 샷 단위 오토인코더(PyTorch): 보간으로 설정 선택 + 외삽 확인 → outputs/autoencoder/ (8코어 약 15분)
+python -m bench.sim gate   # 시뮬레이터 현실성 기준 (학습형 월드 모델 vs 실측) → outputs/bench/
+python -m bench.run        # 탐지 모델 시험: 실제 오경보율 + 고장 주입 감도 (모델 플러그인 bench/detectors.py)
+python -m bench.twin       # 실측 재생형 디지털 트윈: 불량 시나리오 위 검사 정책 비교
+python -m app.export_data  # 대시보드 데이터 → app/data/ , 실행: streamlit run app/streamlit_app.py
 python build_merged.py     # (선택) 병합데이터셋: 대회 파일 + 원본 메타 열, 외삽셋 → outputs/merged/
 ```
 
@@ -30,6 +35,9 @@ python build_merged.py     # (선택) 병합데이터셋: 대회 파일 + 원본
 ├── run_splits.py          평가 분할 진입점 (forward / forward_all / block_out / group5, 누수 자기 검사)
 ├── run_eval.py            평가 진입점 (분할 파일만 읽어 fold마다 학습·예측 → 지표 요약, 외삽 확인)
 ├── run_eval_unlabeled.py  비지도 모델을 미라벨로 학습해 forward_all로 평가
+├── run_autoencoder.py     오토인코더 평가 진입점 (과거 생산 샷으로 학습, 보간 점수로 설정 선택, 외삽 확인)
+├── bench/                 시뮬레이터 시험 틀 (detectors 플러그인, sim 현실성 기준, run 오경보·감도, twin 운영 정책)
+├── app/                   Streamlit 디지털 트윈 대시보드 (app/data = 내보낸 작은 데이터, torch 불필요)
 ├── build_merged.py        병합데이터셋 생성 (단독 실행, src/ 미사용. 열 설명은 docs/06)
 ├── CLAUDE.md              Claude Code 작업 규칙 (평가 가이드 준수, 설계안 먼저 승인)
 ├── requirements.txt       실행 확인된 패키지 버전 (Python 3.13.5)
@@ -40,7 +48,8 @@ python build_merged.py     # (선택) 병합데이터셋: 대회 파일 + 원본
 │   ├── gate.py            운영용 입력 검문 input_gate (점수화 전에 학습 범위 밖 기록 거르기)
 │   ├── splits.py          샷 표(블록·사건·가동 초기), 분할 3종, assert_no_leak, fold 요약
 │   ├── models.py          기준선·모델 7종 (고정 하이퍼파라미터, 학습 fold 안 표준화). 새 모델은 MODELS에 추가
-│   ├── features.py        상대 특징 rolling_rz (팀원 _rz 수정본, 기본 입력에는 미포함)
+│   ├── features.py        상대 특징 rolling_rz (팀원 _rz 수정본, 기본 입력에는 미포함), 생산 흐름 production_stream
+│   ├── autoencoder.py     샷 단위 오토인코더(PyTorch), 과거 기준 샷, 적응형 비율, 공정 경보
 │   └── metrics.py         평가 지표: Recall@k(동점 기대값), Wilson CI, 사건 Recall, Lift, AP/AUROC, 원형 순열 p, 불량률 보정 Precision
 ├── docs/
 │   ├── 01_preprocessing.md        전처리 단계 P1~P13, "세팅"이란, 저장 파일, 운영 검문
@@ -51,9 +60,12 @@ python build_merged.py     # (선택) 병합데이터셋: 대회 파일 + 원본
 │   ├── 06_merged_dataset.md       병합데이터셋 파일·열 정의와 사용 시 주의점
 │   ├── 07_practical_pipeline.md   한계 정리, 불량 유형(A 급변 / B 에피소드), 실무 파이프라인 제안
 │   ├── 08_provided_data_results.md  제공 데이터 기준 평가 결과 (forward_all, 추가 실험 포함)
+│   ├── 09_world_model_and_factors.md  학습형 월드 모델과 공정값 밖 요소 검정
+│   ├── 10_simulator_pipeline.md   시뮬레이터 정비·모델 시험 틀·디지털 트윈·현장 파이프라인
+│   ├── 08_autoencoder.md          오토인코더 설계·선택 규칙·결과·한계, 확장 방법
 │   ├── guide/                     팀 합의 평가 설계 가이드와 평가지표 정의
 │   └── archive/                   이전 정리본과 이전 구성(라벨 5,230행)의 평가 결과
-└── outputs/               실행 시 생성 (data/, data/set_aside/, splits/, eval/, eval_no_rpm/, merged/)
+└── outputs/               실행 시 생성 (data/, data/set_aside/, splits/, eval/, eval_no_rpm/, autoencoder/, merged/)
 ```
 
 ## 데이터 구성
@@ -64,11 +76,13 @@ python build_merged.py     # (선택) 병합데이터셋: 대회 파일 + 원본
 | 외삽 | 원본에만 있는 10/27~11/06. 2,837행 / 1,427샷, 불량 샷 13 | 최종 확인만. 이 점수로 아무것도 고르지 않음 |
 | 비라벨 | 대회 비라벨 파일(정제 후 20,803샷) | 오탐률·드리프트 점검, 비지도 학습 |
 
+> 외삽셋은 **대회 제공 데이터가 아니라, 우리가 KAMP 원본에서 따로 가져온 자체 테스트셋**입니다. 그래서 외삽셋 사정(정밀도, 불량 구성 등) 때문에 대회 제공 데이터의 전처리·입력 열을 바꾸지 않습니다. 외삽셋에 맞춰야 할 점이 있으면 기본 설정은 그대로 두고 보조 결과(예: `--drop-rpm`)로 따로 보고합니다.
+
 ## 전처리 핵심 (자세한 내용: `docs/01_preprocessing.md`)
 
 | 문제 | 처리 |
 |---|---|
-| 평균 RPM이 2020-10-28 전후로 ×10 다르게 기록됨 | 이전 값 ÷10 (근거 확정) |
+| 평균 RPM이 2020-10-28 전후로 ×10 다르게 기록됨 | 이전 값 ÷10 (근거 확정: 보정 후 평균 < 최대). 보간 데이터는 모두 10/28 이전이라 학습 결과에는 영향이 없고, 외삽셋(10/29 이후 기록)과 단위를 맞추는 역할. 이 열은 기본 입력에 남기되, 뺀 결과도 `--drop-rpm`으로 따로 보고 |
 | 배압 평균 > 최대 | 단위 문제 아님. 값은 그대로 입력에 쓰고, 파생 변수는 금지 |
 | 배럴 T1·금형 T3·T4 동시 0인 행 | 결측이 아니라 **다른 기록 흐름** → 제외하고 `set_aside/`에 보관 |
 | 품목명과 다른 금형 세팅(X1~X4 등) | 제외하고 `set_aside/`에 보관 |
