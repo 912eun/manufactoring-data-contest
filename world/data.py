@@ -20,7 +20,7 @@
 import numpy as np
 import pandas as pd
 
-from src.cleaning import load_labeled_rows
+from src.cleaning import load_external_rows, load_labeled_rows
 from src.config import FEATS, OUT_DIR, SEED
 from src.loading import read_raw
 
@@ -54,10 +54,13 @@ def other_streams() -> pd.DataFrame:
 
 
 def our_streams() -> pd.DataFrame:
+    # 현재 전처리 출력 기준 (2026-10-04 팀 데이터 구성): 라벨 = 제공 기간, 외삽셋 = 10/27~11/06, 비라벨
     u = pd.read_parquet(OUT_DIR / "data" / "unlabeled_shots.parquet")
-    lab = pd.read_parquet(OUT_DIR / "data" / "labeled_shots.parquet")
-    reason = load_labeled_rows().query("y == 1").groupby(["product", "ts"])["Reason"].agg(lambda r: "+".join(sorted(set(r))))
-    lab = lab.merge(reason.rename("reason"), on=["product", "ts"], how="left")
+    lab = pd.read_parquet(OUT_DIR / "data" / "labeled_shots.parquet").assign(label_source="provided")
+    ext = pd.read_parquet(OUT_DIR / "data" / "external_shots.parquet").assign(label_source="external")
+    rows = pd.concat([load_labeled_rows(), load_external_rows()])
+    reason = rows.query("y == 1").groupby(["product", "ts"])["Reason"].agg(lambda r: "+".join(sorted(set(r))))
+    lab = pd.concat([lab, ext], ignore_index=True).merge(reason.rename("reason"), on=["product", "ts"], how="left")
     s = pd.concat([u.assign(y=np.nan), lab], ignore_index=True).drop_duplicates(["product", "ts"], keep="last")
     s = s[s["setting_ok"]]
     s["equip"], s["zpat"] = OURS_EQUIP, "0" * len(FEATS)

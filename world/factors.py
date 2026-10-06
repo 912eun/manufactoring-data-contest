@@ -26,12 +26,13 @@ from src.config import FEATS, SEED, data_file
 from .explore import CYC
 from .model import D, OUT, WorldModel, load_sessions, mixture_nll, train
 
-GROUPS = {"W": ["dew", "rh", "temp"], "T": ["hour_sin", "hour_cos", "weekend"], "S": ["since_start", "idle_before"]}
+GROUPS = {"W": ["dew", "rh", "temp"], "T": ["hour_sin", "hour_cos", "weekend"], "S": ["since_start", "idle_before"],
+          "O": ["since_order"]}   # O (v3): 생산지시 교체 후 경과 샷 수 (log1p). 급변의 42%가 교체 직후 50샷에 몰림 (factors2)
 ALL = sum(GROUPS.values(), [])
 
 
 def build():
-    df = pd.read_parquet(OUT / "shots.parquet", columns=["stream", "session", "split", "ts", "gap_s"])
+    df = pd.read_parquet(OUT / "shots.parquet", columns=["stream", "session", "split", "ts", "gap_s", "lot"])
     w = pd.read_csv(data_file("external/weather/ulsan_2020_hourly.csv"), parse_dates=["time"]).set_index("time")
     hr = df["ts"].dt.floor("h")
     f = pd.DataFrame(index=df.index)
@@ -43,6 +44,9 @@ def build():
     f["since_start"] = np.log1p((df["ts"] - t0).dt.total_seconds() / 60)
     first_gap = df["gap_s"].where(df.groupby(["stream", "session"]).cumcount() == 0)
     f["idle_before"] = np.log1p(first_gap.groupby([df["stream"], df["session"]]).transform("first").fillna(0) / 60)
+    new_order = df.groupby("stream")["lot"].transform(lambda x: x.ne(x.shift()))
+    f["since_order"] = np.log1p(df.assign(k=new_order.astype(int)).groupby("stream")["k"].cumsum().pipe(
+        lambda c: df.groupby([df["stream"], c]).cumcount()))
     tr = df["split"] == "train"
     for c in ALL:
         f[c] = (f[c] - f.loc[tr, c].mean()) / (f.loc[tr, c].std() + 1e-9)
