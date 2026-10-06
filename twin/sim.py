@@ -57,6 +57,7 @@ class Params:
     tweak_rate: float = 1 / 150           # 세션 안 설정 미세 조정 (샷당, 사이클 변수 하나의 수준 계단 이동)
     tweak_scale: float = 0.15             # 계단 크기 (세션 간 표준편차 단위)
     a_len_max: int = 4
+    a_scale: float = 1.0                  # A형 변화량 배율 (고장 강도 실험, Tennessee Eastman식 강도 단계)
     # 불량 확률 (방향은 문헌, 크기는 가정)
     # 가스 에피소드: V가 높을수록 시작 확률↑ (벤트 침착물은 서서히 쌓이고 불량은 갑자기 나타남, CIRP 2021)
     ep_max: float = 0.004                 # V가 충분히 높을 때 샷당 에피소드 시작 확률
@@ -91,8 +92,11 @@ class Params:
     order_rate: float = 0.0               # 샷당 생산지시 교체 확률 (실측 1,000샷당 4.3~6.4회 → bench.lab에서 0.005). 교체 시
                                           #   세션 남은 구간의 설정 수준이 다시 맞춰지고(계단), 초기형 불량 위험이 냉간 기동처럼 다시 오름
     order_startup: float = 1.0            # 교체 시 초기형 위험 = startup_p0 × 이 값 (냉간 기동 대비). bench.lab에서 0.1로 보정
-    order_level_sd: float = 0.5           # 교체 시 설정 수준 재조정 크기 (세션 간 표준편차 단위, 가정)
+    order_level_sd: float = 0.03          # 교체 시 설정 수준 재조정 크기 (세션 간 SD 단위). 실측: CN7·RG3 세션 안 로트 교체 19건의
+                                          #   전후 30샷 중앙값 차이가 0~0.04 SD (2026-10-07). 처음 가정 0.5는 오경보 간격(ARL0) 16샷을 만들어 수정
     rh_z: float | None = None             # 그날 습도 z (None이면 하루마다 N(0,1)). 수분 이상·산발 가스 발생률 × rh_rr^z
+    order_moist: float = 0.0              # 생산지시 교체 시 건조 이상 구간 시작 확률 × rh_rr^z (새 재료 로트 흡습·건조 부족:
+                                          #   Ascend 기술 자료, 건조 가이드 '노출 펠릿 30분 안 재흡습'). history matching wave 2에서 추가
     rh_rr: float = 1.0                    # 습도 1SD당 배율 (로트 분석 1.30 → bench.lab에서 사용)
 
 
@@ -186,13 +190,15 @@ def generate_day(rng, p: Params) -> Day:
     for s in starts:
         a_event[s:s + rng.integers(1, p.a_len_max + 1)] = True
     for c, d in A_SHIFT.items():
-        X[a_event, IDX[c]] += d * rng.uniform(0.7, 1.3, a_event.sum())
+        X[a_event, IDX[c]] += p.a_scale * d * rng.uniform(0.7, 1.3, a_event.sum())
     X = np.round(X / res) * res
     # 건조 이상 구간 (습도가 높은 날 더 자주)
     rh = float(rng.normal()) if p.rh_z is None else float(p.rh_z)
     hum = p.rh_rr ** rh
     moist = np.zeros(n, bool)
     for s in np.where(rng.random(n) < p.moist_rate * hum)[0]:
+        moist[s:s + int(rng.exponential(p.moist_len)) + 1] = True
+    for s in np.where(order & (rng.random(n) < p.order_moist * hum))[0]:
         moist[s:s + int(rng.exponential(p.moist_len)) + 1] = True
     zl = lambda c: (level[:, IDX[c]] - med[IDX[c]]) / max(ssd[IDX[c]], 1e-9)
     zt, zs = zl("Barrel_Temperature_1"), zl("Max_Injection_Speed")

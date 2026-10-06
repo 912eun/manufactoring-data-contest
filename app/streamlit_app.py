@@ -166,16 +166,24 @@ POLICIES = {
 POL_COLORS = [GRAY, BLUE, ORANGE, AQUA, VIOLET]
 
 
+@st.cache_data
+def load_ensemble():
+    from twin.priors import PRIORS
+    return pd.read_csv(DATA / "hm_accepted.csv")[list(PRIORS)].to_dict("records")
+
+
 @st.cache_data(show_spinner="가상 사출기 실행 중…")
-def run_twin(prod, model, n_days, seed, rh_z, order_x, vent_x, speed_off, temp_off, a_x):
+def run_twin(prod, model, n_days, seed, rh_z, order_x, vent_x, speed_off, temp_off, a_x, use_ens):
     pr = load_profile(DATA / f"profile_{prod}.npz")
     base = T.Params()
-    p = replace(base, profile=pr, order_rate=ORDER_RATE * order_x, rh_rr=RH_RR, order_startup=ORDER_STARTUP, rh_z=rh_z,
-                vent_rate=base.vent_rate * vent_x, speed_offset=speed_off, temp_offset=temp_off, a_rate=base.a_rate * a_x)
+    ens = load_ensemble() if use_ens else None
     d_ = load_detector(model, prod)
     rng = np.random.default_rng(seed)
     rows, first = [], None
     for k in range(n_days):
+        th = ens[rng.integers(len(ens))] if use_ens else {"vent_rate": base.vent_rate, "a_rate": base.a_rate, "rh_rr": RH_RR, "order_startup": ORDER_STARTUP}
+        th = {**th, "vent_rate": th["vent_rate"] * vent_x, "a_rate": th["a_rate"] * a_x}
+        p = replace(base, profile=pr, order_rate=ORDER_RATE * order_x, rh_z=rh_z, speed_offset=speed_off, temp_offset=temp_off, **th)
         d = T.generate_day(rng, p)
         X = pd.DataFrame(d.X, columns=T.FEATS)
         sc = np.nan_to_num(d_.score(X, d.session), nan=0.0)
@@ -215,7 +223,10 @@ with tab_lab:
     temp_off = c[1].slider("용융온도 설정 이동 (SD)", -1.0, 1.0, 0.0, 0.5)
     n_days = c[2].slider("가상 일수 (하루 1,300샷)", 3, 30, 10)
     tseed = c[3].number_input("시드", 0, 999, 0, key="twin_seed")
-    df, first, tthr = run_twin(prod, model, n_days, int(tseed), rh_z, order_x, vent_x, speed_off, temp_off, a_x)
+    use_ens = st.toggle("history matching 앙상블 사용 (하루마다 실측과 맞는 파라미터 세트 중 하나를 뽑음)", True,
+                        help="문헌 기반 사전 범위 400세트 중 실측 요약통계(로트 불량률·가스 비중·초기 불량 비중·가스-미성형 동반·교체 후 집중·습도 RR)와 "
+                             "맞는 세트만 사용. 슬라이더 배율은 그 세트 값에 곱해집니다. 끄면 기준 파라미터 하나로 실행")
+    df, first, tthr = run_twin(prod, model, n_days, int(tseed), rh_z, order_x, vent_x, speed_off, temp_off, a_x, use_ens)
 
     g = df.groupby("policy", sort=False).sum(numeric_only=True)
     t = pd.DataFrame({"검사량 %": 100 * g["inspected"] / g["shots"],
@@ -289,7 +300,20 @@ with tab_res:
         color=alt.Color("model:N", scale=alt.Scale(domain=list(MODEL_KO), range=[BLUE, ORANGE, AQUA]), title="모델"),
         column=alt.Column("product:N", title=None)).properties(width=300, height=200))
     st.caption("주입 패턴이 사출속도 위주라 사출속도 규칙에 유리한 시험입니다. 감도는 실제 Recall이 아닙니다.")
-    st.subheader("4. 실험 환경 결과 (제품당 가상 150일, 조건 실험 100일)")
+    st.subheader("4. 실험 환경 파라미터 보정 (history matching)")
+    st.caption("문헌 기반 사전 범위에서 400세트 → 실측 요약통계 6개와 비타당도 < 3인 세트만 남김 (Vernon et al. 2010, Kennedy & O'Hagan 2001). "
+               "개별 파라미터는 거의 좁혀지지 않고(사전 범위의 80~92%) 조합이 제약됨 → 결론은 앙상블 전체로 냄")
+    st.dataframe(pd.read_csv(DATA / "hm_summary.csv"), hide_index=True, use_container_width=True)
+    st.subheader("5. 앙상블 실험 결과 (제품당 가상 150일, 고장 강도 4단계 × 60일)")
+    st.markdown("**모델 적용: 유형별 '그 샷~다음 2샷 안 경고' 비율**")
+    st.dataframe(pd.read_csv(DATA / "ens_models.csv").round(2), hide_index=True, use_container_width=True)
+    st.markdown("**정책: 같은 검사량 무작위 대비 (하루 부트스트랩, 세트별 이득이 양수인 비율)**")
+    st.dataframe(pd.read_csv(DATA / "ens_gain.csv").round(2), hide_index=True, use_container_width=True)
+    st.markdown("**고장 강도 (Tennessee Eastman식) · 평균 런 길이 (SPC)**")
+    c1, c2 = st.columns(2)
+    c1.dataframe(pd.read_csv(DATA / "ens_intensity.csv").round(3), hide_index=True, use_container_width=True)
+    c2.dataframe(pd.read_csv(DATA / "ens_arl.csv").round(1), hide_index=True, use_container_width=True)
+    st.subheader("6. 기준 파라미터 실험 · 가정 민감도 (제품당 가상 150일, 조건 실험 100일)")
     st.markdown("**모델 적용: 불량 유형별 '그 샷~다음 2샷 안 경고' 비율**")
     st.dataframe(pd.read_csv(DATA / "lab_models.csv").round(2), hide_index=True, use_container_width=True)
     st.markdown("**정책: 같은 검사량 무작위 대비 검출 차이 (%p, 하루 부트스트랩 5~95%)**")
@@ -297,6 +321,8 @@ with tab_res:
     st.markdown("**조건 실험: 하나씩 바꿨을 때 불량률(1,000샷당)과 P2 정책 검출 (선택한 모델)**")
     lc = pd.read_csv(DATA / "lab_conditions.csv")
     st.dataframe(lc[lc["model"] == model].drop(columns="model").round(2), hide_index=True, use_container_width=True)
+    st.markdown("**가정 민감도: 근거가 약한 가정을 문헌 범위로 바꿔도 결론(C1 숨은 불량 미검출, C2 운영 규칙 > 무작위, C3 센서 > 무작위)이 유지되나**")
+    st.dataframe(pd.read_csv(DATA / "lab_robust.csv").round(1), hide_index=True, use_container_width=True)
 
 # ---------------------------------------------------------------- 파이프라인
 with tab_about:

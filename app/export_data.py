@@ -1,5 +1,6 @@
 """대시보드 데이터 내보내기 (앱은 torch·원본 데이터 없이 돈다). python -m app.export_data
-먼저: python -m bench.sim gate, python -m twin.profile, python -m bench.twin_gate, python -m bench.run, python -m bench.lab
+먼저: python -m bench.sim gate, python -m twin.profile, python -m bench.twin_gate, python -m bench.run, python -m bench.history_match,
+      python -m bench.lab, python -m bench.lab_robust, python -m bench.lab_ensemble
 
 app/data/ 에 쓰는 것
   timeline.csv.gz      : 운영(실측) 흐름. CN7·RG3 정제 샷 전체: 시각·세션·생산지시·습도 z·24변수·라벨·불량 유형·구간
@@ -20,7 +21,8 @@ from src.config import FEATS, OUT_DIR
 
 D = Path(__file__).parent / "data"
 TABLES = ("sim_gate.csv", "twin_gate.csv", "e1_falsealarm.csv", "e1_by_reason.csv", "e2_inject.csv",
-          "lab_models.csv", "lab_policies.csv", "lab_policy_gain.csv", "lab_conditions.csv")
+          "lab_models.csv", "lab_policies.csv", "lab_policy_gain.csv", "lab_conditions.csv", "lab_robust.csv",
+          "ens_models.csv", "ens_gain.csv", "ens_intensity.csv", "ens_arl.csv")
 
 
 def timeline() -> pd.DataFrame:
@@ -45,6 +47,8 @@ def main():
     for p in ("CN7", "RG3"):
         det.train_window(p)[["ts"] + FEATS].to_csv(D / f"train_{p}.csv.gz", index=False)
         shutil.copy(OUT_DIR / "twin" / f"profile_{p}.npz", D / f"profile_{p}.npz")
+    for f in ("hm_accepted.csv", "hm_summary.csv"):
+        shutil.copy(OUT_DIR / "twin" / f, D / f)
     for f in TABLES:
         shutil.copy(OUT_DIR / "bench" / f, D / f)
     for f in sorted(D.iterdir()):
