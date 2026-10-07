@@ -23,6 +23,9 @@ python -m bench.lab_ensemble   # history matching 앙상블 위 실험: 모델 �
 python -m world.v10 all     # 학습형 월드 모델 (다른 설비 학습·보류 설비 선택), python -m world.ood v10 (scatimdata 독립 판정)
 python -m bench.wm_lab --days=150   # 월드 모델 시험장: 탐지 모델·정책 실험 (--export: 대시보드용 가상 하루)
 python -m app.export_data  # 대시보드 데이터 → app/data/ , 실행: streamlit run app/streamlit_app.py
+python run_eval.py --models lightgbm,iforest,lgbm_iforest   # 실험 모델만 골라 평가 + 판정 분할 표 → outputs/eval_variants/
+python run_final.py        # 최종 모델: 입력 검문 + 불량률 대응표 + AE 학습·저장 + 외삽 기간 예측 파일 → outputs/final/ (약 10분)
+python run_shap.py         # (해석) 최종 순위 모델 SHAP → outputs/shap/
 python build_merged.py     # (선택) 병합데이터셋: 대회 파일 + 원본 메타 열, 외삽셋 → outputs/merged/
 ```
 
@@ -46,6 +49,8 @@ python build_merged.py     # (선택) 병합데이터셋: 대회 파일 + 원본
 ├── twin/                  실험 환경: 데이터·배경지식 기반 가상 사출기 (sim, profile, policy)
 ├── bench/                 모델 시험 틀 (detectors 플러그인, sim·twin_gate 현실성 기준, run 실측 시험, lab 가상 실험)
 ├── app/                   Streamlit 대시보드: 운영(실측) + 실험 환경 (app/data = 내보낸 작은 데이터, torch 불필요)
+├── run_final.py           최종 모델 진입점 (제품별 AE를 제공 데이터 전체로 학습·저장, 예측 파일 생성)
+├── run_shap.py            최종 순위 모델 해석 (SHAP, 변수별 재구성 오차 분해)
 ├── build_merged.py        병합데이터셋 생성 (단독 실행, src/ 미사용. 열 설명은 docs/06)
 ├── CLAUDE.md              Claude Code 작업 규칙 (평가 가이드 준수, 설계안 먼저 승인)
 ├── requirements.txt       실행 확인된 패키지 버전 (Python 3.13.5)
@@ -71,9 +76,11 @@ python build_merged.py     # (선택) 병합데이터셋: 대회 파일 + 원본
 │   ├── 09_world_model_and_factors.md  학습형 월드 모델과 공정값 밖 요소 검정
 │   ├── 10_simulator_pipeline.md   실험 환경(가상 사출기)·모델 시험 틀·경보 운영·현장 파이프라인·선행 연구
 │   ├── 08_autoencoder.md          오토인코더 설계·선택 규칙·결과·한계, 확장 방법
+│   ├── 08_autoencoder.md          오토인코더 설계·선택 규칙·결과·한계, 확장 방법, 최종 모델(run_final)
+│   ├── 09_rg3_detection_limits.md RG3 불량을 공정 데이터로 선별할 수 없는 근거와 운영 제안
 │   ├── guide/                     팀 합의 평가 설계 가이드와 평가지표 정의
 │   └── archive/                   이전 정리본과 이전 구성(라벨 5,230행)의 평가 결과
-└── outputs/               실행 시 생성 (data/, data/set_aside/, splits/, eval/, eval_no_rpm/, autoencoder/, merged/)
+└── outputs/               실행 시 생성 (data/, data/set_aside/, splits/, eval/, eval_no_rpm/, autoencoder/, final/, merged/)
 ```
 
 ## 데이터 구성

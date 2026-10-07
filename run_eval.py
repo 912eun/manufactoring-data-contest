@@ -1,4 +1,4 @@
-"""평가 진입점: python run_eval.py [--drop-rpm]   (먼저 run_preprocess.py, run_splits.py 실행)
+"""평가 진입점: python run_eval.py [--drop-rpm] [--models 이름,이름]   (먼저 run_preprocess.py, run_splits.py 실행)
 
 outputs/splits/의 분할 파일만 읽어 fold마다 학습·예측하고, src/metrics.py로 요약한다.
 - 보간(제공 기간): 분할 3종 fold마다 학습·평가. 모델·피처 선택은 이 점수로만 한다.
@@ -10,6 +10,9 @@ outputs/splits/의 분할 파일만 읽어 fold마다 학습·예측하고, src/
 - 학습 쪽 불량이 0인 fold의 지도학습 모델은 판정보류로 건너뛴다.
 - catboost_joint: 다른 제품의 샷을 학습에 더한다. forward에서는 평가 블록 시작 이전 샷만.
 - 지표 부록 ①: 제공 라벨 기간의 평가 블록은 그날 전체 생산 샷(정제된 미라벨 포함) 기준 Recall@k도 계산한다.
+- --models: 실험 모델(src/models.VARIANTS)이나 기본 모델을 이름으로 골라 돌린다. 예: --models lightgbm,iforest,lgbm_iforest
+  결과는 outputs/eval_variants/<이름_이름>/에 따로 저장하고 판정 분할 표(src/metrics.judge)도 출력한다.
+  기본 실행(outputs/eval/)에 넣지 않는 이유는 src/models.py의 VARIANTS 위 주석.
 결과: outputs/eval/{predictions, fold_metrics, summary, production_denominator}.csv
 """
 import argparse
@@ -19,7 +22,7 @@ import pandas as pd
 
 from src import metrics as M
 from src.config import FEATS, OUT_DIR, split_dir
-from src.models import MODELS
+from src.models import MODELS, VARIANTS
 
 BUDGETS = M.BUDGETS
 
@@ -59,14 +62,17 @@ def run_folds(shots: pd.DataFrame, unl: pd.DataFrame, feats: list[str] = FEATS, 
                         continue
                     model = fit(trj, trj["y"].to_numpy(), feats, product=trj["product"].to_numpy())
                     score = model(te, te["product"].to_numpy())
+                    train_bad = int(trj["y"].sum())
                 else:
                     if supervised and tr["y"].sum() == 0:
                         continue  # 판정보류: 학습 불량 0
                     model = fit(tr, tr["y"].to_numpy(), feats, t0=t0, prod=prod, fold=fold)
                     score = model(te)
+                    train_bad = int(tr["y"].sum())
                 pr = te[keep].assign(split=split, fold=fold, model=name, score=score)
                 preds_all.append(pr)
-                fold_rows.append({"product": prod, "split": split, "fold": fold, "model": name, **M.fold_metrics(pr)})
+                fold_rows.append({"product": prod, "split": split, "fold": fold, "model": name, "train_bad": train_bad,
+                                  **M.fold_metrics(pr)})
                 # 지표 부록 ①: 보간 평가 블록은 모두 제공 기간이라 그날 전체 생산 샷 기준으로도 계산
                 if split != "group5" and name != "catboost_joint":
                     days = te["ts"].dt.date.unique()
@@ -92,31 +98,47 @@ def run_external(shots: pd.DataFrame, ext: pd.DataFrame, feats: list[str], model
             if name == "catboost_joint":
                 model = fit(shots, shots["y"].to_numpy(), feats, product=shots["product"].to_numpy())
                 score_all = model(te_all, te_all["product"].to_numpy())
+                train_bad = int(shots["y"].sum())
             else:
                 score_all = fit(tr, tr["y"].to_numpy(), feats)(te_all)
+                train_bad = int(tr["y"].sum())
             pr_all = te_all[KEEP].assign(split="external", model=name, score=score_all)
             for blk, pr in pr_all.groupby("block_id"):
                 pr = pr.assign(fold=f"ext_b{blk}")
                 preds_all.append(pr)
                 fold_rows.append({"product": prod, "split": "external", "fold": f"ext_b{blk}", "model": name,
-                                  **M.fold_metrics(pr)})
+                                  "train_bad": train_bad, **M.fold_metrics(pr)})
     return pd.DataFrame(fold_rows), pd.concat(preds_all, ignore_index=True)
 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--drop-rpm", action="store_true", help="Average_Screw_RPM을 입력에서 뺀다")
-    drop_rpm = ap.parse_args().drop_rpm
+    ap.add_argument("--models", help="쉼표로 구분한 모델 이름. 결과는 outputs/eval_variants/에 따로 저장. "
+                                     f"실험 모델: {', '.join(VARIANTS)} / 기본 모델: {', '.join(MODELS)}")
+    args = ap.parse_args()
+    drop_rpm = args.drop_rpm
     feats = [f for f in FEATS if not (drop_rpm and f == "Average_Screw_RPM")]
+    models = MODELS
+    if args.models:
+        names = [n.strip() for n in args.models.split(",") if n.strip()]
+        registry = {**MODELS, **VARIANTS}
+        unknown = [n for n in names if n not in registry]
+        if unknown:
+            ap.error(f"모르는 모델: {unknown}. 가능: {list(registry)}")
+        models = {n: registry[n] for n in names}
 
     shots, ext = load_shots("labeled"), load_shots("external")
     unl = pd.read_parquet(OUT_DIR / "data" / "unlabeled_shots.parquet")
-    fold_df, preds, prod_df = run_folds(shots, unl, feats)
-    ext_fold, ext_preds = run_external(shots, ext, feats)
+    fold_df, preds, prod_df = run_folds(shots, unl, feats, models)
+    ext_fold, ext_preds = run_external(shots, ext, feats, models)
     fold_df = pd.concat([fold_df, ext_fold], ignore_index=True)
     preds = pd.concat([preds, ext_preds], ignore_index=True)
     summary = M.summarize(fold_df, preds, perm_splits=("forward", "block_out", "external"))
-    out = OUT_DIR / ("eval_no_rpm" if drop_rpm else "eval")
+    if args.models:
+        out = OUT_DIR / "eval_variants" / ("_".join(models) + ("_no_rpm" if drop_rpm else ""))
+    else:
+        out = OUT_DIR / ("eval_no_rpm" if drop_rpm else "eval")
     out.mkdir(parents=True, exist_ok=True)
     preds.to_csv(out / "predictions.csv", index=False)
     fold_df.to_csv(out / "fold_metrics.csv", index=False)
@@ -130,6 +152,14 @@ def main() -> None:
     print(f"\n입력 {len(feats)}개" + (" (Average_Screw_RPM 제외)" if drop_rpm else ""))
     print("[해석] forward가 주 평가. group5 ≫ forward/block_out이면 시기 누수 신호 (가이드 §2). "
           "external은 외삽 최종 확인용으로 모델 선택에 쓰지 않는다. 보고 형식은 [평가 설정]/[결과]/[한계] (가이드 §4).")
+    if args.models:
+        print("\n[판정 분할] CN7 block_out, RG3 forward, Recall@10% 순열 p < 0.05 (결과 보기 전 고정)")
+        print(M.judge(summary).round(3).to_string(index=False))
+        fb = fold_df[(fold_df["model"] == "lgbm_iforest") & (fold_df["train_bad"] == 0)]
+        if len(fb):
+            print("\n[lgbm_iforest] 학습 불량 0건이라 IF 단독으로 대체된 fold:",
+                  ", ".join(f"{r.product} {r.split} {r.fold}" for r in fb.itertuples()))
+    print(f"\n결과 저장: {out}")
 
 
 if __name__ == "__main__":
