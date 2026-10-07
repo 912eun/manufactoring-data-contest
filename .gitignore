@@ -18,3 +18,7 @@ __pycache__/
 .ipynb_checkpoints/
 .venv/
 .DS_Store
+
+# 외부 공개 데이터 (용량 커서 제외, 출처: Zenodo 17240390 CC BY, scatimdata CC BY)
+dataset/external/zenodo17240390/
+dataset/external/scatimdata/
