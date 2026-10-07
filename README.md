@@ -53,6 +53,7 @@ python build_merged.py     # (선택) 병합데이터셋: 대회 파일 + 원본
 │   ├── 05_methods_not_adopted.md  검토했으나 채택하지 않은 방법 4가지와 공통 결론 (이전 구성 수치)
 │   ├── 06_merged_dataset.md       병합데이터셋 파일·열 정의와 사용 시 주의점
 │   ├── 08_autoencoder.md          오토인코더 설계·선택 규칙·결과·한계, 확장 방법, 최종 모델(run_final)
+│   ├── 09_rg3_detection_limits.md RG3 불량을 공정 데이터로 선별할 수 없는 근거와 운영 제안
 │   ├── guide/                     팀 합의 평가 설계 가이드와 평가지표 정의
 │   └── archive/                   이전 정리본과 이전 구성(라벨 5,230행)의 평가 결과
 └── outputs/               실행 시 생성 (data/, data/set_aside/, splits/, eval/, eval_no_rpm/, autoencoder/, final/, merged/)
