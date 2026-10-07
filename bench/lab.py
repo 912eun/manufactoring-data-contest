@@ -1,7 +1,7 @@
 """실험 환경(twin) 실험: 모델 적용 · 검사 정책 · 불량 조건. python -m bench.lab [models|policies|conditions|all] [--models=...]
 
 twin = 데이터·배경지식 기반 가상 사출기 (twin/sim.py + 제품 프로필 twin/profile.py). 불량이 드물어 실측으로는 못 하는
-비교를 같은 가상 하루들(공통 난수) 위에서 한다. 현실성: bench.twin_gate (흔들림·급변은 실측과 맞고, 경고율은 기간 차이가 커서
+비교를 같은 가상 하루들(공통 난수) 위에서 한다. 현실성: (흔들림·급변은 실측과 맞고, 경고율은 기간 차이가 커서
 절대값은 실측 E1로 보고, 여기서는 상대 비교만 한다).
 
 설정 (2026-10-07, 결과 보기 전 고정)
@@ -30,7 +30,8 @@ from twin import sim as T
 from twin.policy import run_day
 from twin.profile import load as load_profile
 from . import detectors as det
-from .run import OUT
+
+OUT = OUT_DIR / "bench"
 
 N_DAYS, N_COND = 150, 100
 ORDER_RATE, RH_RR, ORDER_STARTUP = 0.005, 1.30, 0.1

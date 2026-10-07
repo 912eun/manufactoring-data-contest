@@ -32,17 +32,10 @@ if [ "${FULL:-0}" = 1 ] || [ ! -f outputs/twin/v5/hm_accepted.csv ]; then
 fi
 $RUN -m analysis.lot_dispersion
 
-# 3. 최종 모델 연결 (bench/detectors.py REGISTRY["final_ae"], 학습 결과 outputs/bench/final_ae_*.pt 캐시)
-$RUN -m bench.run all --models=ae,final_ae,iforest,speed_rule      # 실측 오경보(E1)·실측 세션 주입(E2)
+# 3. 최종 모델 연결 (bench/detectors.py REGISTRY: final_deploy·final_ae·final_sim, 학습 결과 outputs/bench/*.pt 캐시)
 $RUN -m bench.wm_lab --days=150 --v5                                # 시험장: 유형별 검출, 정책 P0~P4, ARL0
 $RUN -m bench.wm_recall --days=150                                  # 시험장 Recall@검사비율 (팀 주지표 정의)
-$RUN -m analysis.trace_validation --v5                              # 운영 기록 기반 예측 검증
 $RUN -m bench.sim_dataset                                           # 가상 라벨 데이터셋 (학습 200일·검증 60일)
 $RUN -m bench.sim_model                                             # 가상 데이터 학습 불량 예측 모델 + 센서 설치 효과
 $RUN -m bench.sensor_sensitivity                                    # 센서 반응 가정 민감도
-$RUN -m bench.morris --v5                                           # 전역 민감도 (최종 구성, 수 시간)
-
-# 4. 대시보드 데이터
-$RUN -m bench.wm_lab --export
-$RUN app/export_data.py
-echo "완료: outputs/bench/wm_v5_*.csv, e1_*.csv, e2_inject.csv → app/data"
+echo "완료: outputs/bench/wm_v5_*.csv, wm_recall*.csv, outputs/sim_model/"

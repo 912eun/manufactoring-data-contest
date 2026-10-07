@@ -11,7 +11,7 @@
   세션 적응형 비율(AE·iforest 기본값)은 과거 30샷을 쓰므로 run_eval 틀(블록별 독립 호출)에는 그대로 넣지 않는다.
 
 최종 모델 연결 방법: 아래 Detector를 상속해 _fit_scorer()만 구현하고(또는 fit/score 전체를 구현하고)
-  REGISTRY에 이름을 추가한다. 그러면 bench.run의 모든 실험(오경보, 고장 주입 감도, 운영 시뮬레이션)과 대시보드에 그대로 들어간다.
+  REGISTRY에 이름을 추가한다. 그러면 시험장(bench.wm_lab, bench.wm_recall)에 그대로 들어간다.
 
 기본 학습 기간 (2026-10-07 고정, run_eval_ae.py와 같음): 제품의 첫 라벨 샷 직전 30일 비라벨 샷
 """
@@ -137,7 +137,7 @@ class FinalAE(Detector):
             first = pd.read_parquet(OUT_DIR / "data" / "labeled_shots.parquet").query("product == @self.prod")["ts"].min()
         cols_key, days = self.CONFIG[self.prod]
         ref = reference_shots(stream, self.prod, first, days)
-        self.span = (ref["ts"].min(), ref["ts"].max())                  # 학습 구간 (bench.run E2가 공통 학습 밖 세션을 고를 때 사용)
+        self.span = (ref["ts"].min(), ref["ts"].max())                  # 학습 구간 (실측 고장 주입 시험에서 공통 학습 밖 세션을 고를 때 사용)
         if cache.exists():
             self.m = ShotAE.load(cache); self.thr = float(self.m.extra["thr_ratio"]); return self
         self.m = ShotAE(ref, INPUTS[cols_key], recording_resolution(ref, INPUTS[cols_key]))
@@ -221,3 +221,19 @@ def load(name: str, prod: str) -> Detector:
     d = REGISTRY[name]()
     d.prod = prod
     return d.fit(train_window(prod))
+
+
+def shot_stream() -> pd.DataFrame:
+    """CN7·RG3 정제 샷 흐름 전체 (비라벨·보간·외삽, 세팅 일치 샷만) + 라벨 불량 유형 + 세션. twin.profile이 사용."""
+    from src.cleaning import load_external_rows, load_labeled_rows
+    d = OUT_DIR / "data"
+    parts = [pd.read_parquet(d / "unlabeled_shots.parquet").assign(period="unlabeled"),
+             pd.read_parquet(d / "labeled_shots.parquet").assign(period="interp"),
+             pd.read_parquet(d / "external_shots.parquet").assign(period="extrap")]
+    s = pd.concat(parts, ignore_index=True).drop_duplicates(["product", "ts"], keep="last")
+    s = s[s["setting_ok"]].sort_values(["product", "ts"]).reset_index(drop=True)
+    rows = pd.concat([load_labeled_rows(), load_external_rows()])
+    reason = rows.query("y == 1").groupby(["product", "ts"])["Reason"].agg(lambda r: "+".join(sorted(set(r))))
+    s = s.merge(reason.rename("reason"), on=["product", "ts"], how="left")
+    s["session"] = s.groupby("product")["ts"].transform(lambda t: sessions_of(t))
+    return s

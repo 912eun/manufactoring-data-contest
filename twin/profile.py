@@ -4,7 +4,7 @@ python -m twin.profile   →  outputs/twin/profile_<제품>.npz  (app/data에도
 
 기준 구간 (2026-10-07 고정): 제품의 첫 라벨 샷(CN7 10/16, RG3 10/21) 이전 정제 샷 중 탐지 모델 학습 30일을 뺀 구간,
   60샷 이상 세션. 라벨 미사용. 학습 30일을 빼는 이유: 잔차 풀이 모델이 본 데이터면 시뮬레이션 경고율이 낙관적으로 나옴.
-  첫 라벨 이후는 현실성 확인(bench.twin_gate)에 남긴다.
+  첫 라벨 이후는 현실성 확인용으로 남긴다.
   median      : 변수별 중앙값
   session_sd  : 세션 중앙값의 표준편차 (세션 간 설정 수준 변동)
   res         : 기록 해상도 (world.data.resolution과 같은 계산)
@@ -63,7 +63,7 @@ def load(path) -> dict:
 
 
 def main():
-    from bench.run import shot_stream
+    from bench.detectors import shot_stream
     s = shot_stream()
     out = OUT_DIR / "twin"
     out.mkdir(parents=True, exist_ok=True)

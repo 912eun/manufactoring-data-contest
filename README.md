@@ -53,8 +53,7 @@ python build_merged.py     # (선택) 병합데이터셋: 대회 파일 + 원본
 ├── twin/                  불량 메커니즘 시뮬레이터 (sim), 사전 범위 (priors), 제품 프로필, 검사 정책 실행 (policy)
 ├── bench/                 시험 틀: 탐지 모델 플러그인 (detectors, 최종 AE 포함), history matching, 시험장 (wm_lab, wm_recall),
 │                          가상 라벨 데이터 (sim_dataset), 가상 데이터 학습 모델 (sim_model), 센서 민감도, Morris
-├── analysis/              로트 불량률 분포, 운영 기록 예측 검증, 캐비티 압력 센서 가치 (scatimdata)
-├── app/                   Streamlit 대시보드 (운영 실측 재생 · 시험장 · 결과), app/data만으로 실행
+├── analysis/              로트 불량률 분포, 캐비티 압력 센서 가치 (scatimdata)
 ├── run_simulator_final.sh 시뮬레이터 최종 재현 스크립트
 ├── docs/
 │   ├── 01_preprocessing.md        전처리 단계 P1~P13, "세팅"이란, 저장 파일, 운영 검문
@@ -66,8 +65,7 @@ python build_merged.py     # (선택) 병합데이터셋: 대회 파일 + 원본
 │   ├── 08_autoencoder.md          오토인코더 설계·선택 규칙·결과·한계, 확장 방법, 최종 모델(run_final)
 │   ├── 09_rg3_detection_limits.md RG3 불량을 공정 데이터로 선별할 수 없는 근거와 운영 제안
 │   ├── 09_world_model_and_factors.md 공정값 밖 요소 검정 (습도·생산지시 교체 등)과 초기 월드 모델
-│   ├── 10_simulator_pipeline.md   실험 환경(시뮬레이터) 최종 구성·최종 AE 적용·가상 데이터 학습 모델·센서 요구 조건·현장 파이프라인·보고서 문안
-│   ├── 10a_simulator_history.md   [부록] 시뮬레이터 구성까지의 시도·정정 기록, 선행 연구
+│   ├── 10_simulator_pipeline.md   실험 환경(시뮬레이터) 최종 구성·최종 AE 적용·가상 데이터 학습 모델·센서 요구 조건·현장 파이프라인·보고서 문안 (작업 경위는 youngeun1 브랜치 docs/10a)
 │   ├── guide/                     팀 합의 평가 설계 가이드와 평가지표 정의
 │   └── archive/                   이전 정리본과 이전 구성(라벨 5,230행)의 평가 결과
 └── outputs/               실행 시 생성 (data/, data/set_aside/, splits/, eval/, eval_no_rpm/, autoencoder/, final/, merged/)

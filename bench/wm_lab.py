@@ -33,7 +33,8 @@ from twin.priors import PRIORS
 from twin.profile import load as load_profile
 from . import detectors as det
 from .lab import POL, TYPES, TYPE_KO, run_pol
-from .run import OUT
+
+OUT = OUT_DIR / "bench"
 
 N_DAYS = 60
 CTX = 32

@@ -21,8 +21,9 @@ from twin.policy import run_day
 from twin.priors import PRIORS
 from . import detectors as det
 from .lab import TYPES, TYPE_KO
-from .run import OUT
 from .wm_lab import contexts, make_day, world
+
+OUT = OUT_DIR / "bench"
 
 KS = (0.01, 0.05, 0.10, 0.20, 0.50)
 
