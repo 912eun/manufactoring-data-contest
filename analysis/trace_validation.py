@@ -59,7 +59,9 @@ def day_from_real(g, p, rng, rh_z, v0=None):
     zt = (lev[:, 0] - pr["median"][IB]) / max(pr["session_sd"][IB], 1e-9)
     zs = (lev[:, 1] - pr["median"][IS]) / max(pr["session_sd"][IS], 1e-9)
     gas_level = p.gas_temp_beta * zt + p.gas_speed_beta * zs
-    d = T.Day(p=p, X=np.zeros((n, 24)), session=sess, pos=pos, cold=cold, a_event=a_event, since=since, restart_w=restart_w,
+    lot_id = np.cumsum(new_lot | (cold & (pos == 0)))
+    lotf = np.exp(rng.normal(0, p.lot_sd, lot_id.max() + 1) - p.lot_sd ** 2 / 2)[lot_id] if p.lot_sd > 0 else np.ones(n)
+    d = T.Day(p=p, X=np.zeros((n, 24)), session=sess, pos=pos, cold=cold, a_event=a_event, lotf=lotf, since=since, restart_w=restart_w,
               order=new_lot, rh=float(rh_z), moist=moist, gas_logit_level=gas_level, u=rng.random((n, 6)),
               ep_len=rng.integers(p.ep_len_min, p.ep_len_max + 1, n), noise_sensor=rng.normal(0, 1, (n, 3)), v0=float(rng.uniform(0, p.vent_init_max)) if v0 is None else v0)
     d.score = np.zeros(n)
@@ -74,9 +76,12 @@ def main():
     rh_all = df["ts"].dt.floor("h").map(w)
     mu, sd = rh_all.mean(), rh_all.std()
     import sys
-    v2 = "--v2" in sys.argv
-    src = OUT_DIR / "twin" / ("v2/hm_accepted.csv" if v2 else "hm_accepted.csv")
-    ens = pd.read_csv(src)[list(PRIORS) + (["pm_interval"] if v2 else [])].to_dict("records")
+    v5 = "--v5" in sys.argv
+    v2 = "--v2" in sys.argv or v5
+    src = OUT_DIR / "twin" / ("v5/hm_accepted.csv" if v5 else "v2/hm_accepted.csv" if v2 else "hm_accepted.csv")
+    H = pd.read_csv(src)
+    extra = [c for c in ("pm_interval", "lot_sd", "ep_len_max", "ep_len_min", "moist_len", "k_share") if c in H.columns]
+    ens = H[list(PRIORS) + extra].to_dict("records")
     rng = np.random.default_rng(SEED)
     out = []
     for prod, g in df.groupby("product"):
@@ -118,7 +123,7 @@ def main():
                         "perm_p": (1 + (null >= found - 1e-12).sum()) / 2001,
                         "유형별(검사 포함/전체)": {k: f"{np.sum(v):.1f}/{len(v)}" for k, v in byr.items()}})
     t = pd.DataFrame(out)
-    t.to_csv(OUT_DIR / "bench" / ("trace_validation_v2.csv" if v2 else "trace_validation.csv"), index=False)
+    t.to_csv(OUT_DIR / "bench" / ("trace_validation_v5.csv" if v5 else "trace_validation_v2.csv" if v2 else "trace_validation.csv"), index=False)
     pd.set_option("display.width", 220)
     print("[예측 검증: 운영 기록 기반 메커니즘 위험 → 실제 라벨 불량]"); print(t.round(3).to_string(index=False))
 

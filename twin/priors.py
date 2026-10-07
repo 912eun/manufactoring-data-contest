@@ -75,3 +75,65 @@ def sample_v2(rng, n):
         return sample(rng, n)
     finally:
         PRIORS = keep
+
+
+# v3 (2026-10-07, analysis/lot_dispersion.py 후): 로트별 불량 성향 + 로트 분포 목표 3개, 로트 불량률 중앙값 목표를 정제값으로
+#   실측(KAMP 원본 다른 제품 18개, 855로트, ERR ≤ 샷 수, 50샷 이상): 불량 0 로트 0.193 (사분위 0.087~0.388), 로그 불량률 SD 1.346 (1.040~1.487),
+#   불량률 중앙값 0.72% (0.54~1.76%), 과분산 4.53 (2.97~19.0). 허용 오차 = 제품 사이 퍼짐(사분위 범위 / 1.35)
+PRIORS_V3 = {**PRIORS_V2, "lot_sd": ("lin", 0.0, 1.5)}
+TARGETS_V3 = {**TARGETS, "log_lot_rate": (np.log(0.0072), np.log(0.0176 / 0.0054) / 1.35, 0.10),
+              "zero_frac": (0.193, (0.388 - 0.087) / 1.35, 0.05), "lot_lograte_sd": (1.346, (1.487 - 1.040) / 1.35, 0.10),
+              "log_overdisp": (np.log(4.53), np.log(19.0 / 2.97) / 1.35, 0.20)}
+
+
+def sample_v3(rng, n):
+    global PRIORS
+    keep = PRIORS
+    PRIORS = PRIORS_V3
+    try:
+        return sample(rng, n)
+    finally:
+        PRIORS = keep
+
+
+# v4 (2026-10-07, 가스 시간 구조 확인 후): 실측 가스는 CN7 12샷 묶음 1개(에피소드, p < 0.001) + RG3 대부분 단발(무작위와 같음, p 0.62).
+#   고정값이던 에피소드 길이·수분 구간 길이를 사전 범위로 풀고, '3샷 이상 묶음에 속한 가스 비율'(CN7 12/13 + RG3 8/22 = 20/35 = 0.57)을 목표로 추가
+PRIORS_V4 = {**PRIORS_V3, "ep_len_max": ("log", 2, 16), "moist_len": ("log", 10, 200)}
+TARGETS_V4 = {**TARGETS_V3, "gas_clustered": (0.571, 0.084, 0.10)}
+
+
+def sample_v4(rng, n):
+    global PRIORS
+    keep = PRIORS
+    PRIORS = PRIORS_V4
+    try:
+        out = sample(rng, n)
+    finally:
+        PRIORS = keep
+    for d in out:
+        d["ep_len_min"] = 1
+    return out
+
+
+# v4b (같은 정의로 맞춤): 로트 = 생산지시 구간(시뮬레이터 내부 로트), 실측도 크기 맞춘 로트(100~400샷, 12개 제품 270로트)로
+#   불량 0 로트 0.314 (0.158~0.430), 로그 불량률 SD 1.092 (0.909~1.276), 불량률 중앙값 1.08% (0.86~1.47%), 과분산 3.46 (2.41~4.92)
+TARGETS_V4B = {**TARGETS_V4, "log_lot_rate": (np.log(0.0108), np.log(0.0147 / 0.0086) / 1.35, 0.10),
+               "zero_frac": (0.314, (0.430 - 0.158) / 1.35, 0.05), "lot_lograte_sd": (1.092, (1.276 - 0.909) / 1.35, 0.10),
+               "log_overdisp": (np.log(3.46), np.log(4.92 / 2.41) / 1.35, 0.20)}
+
+
+# v5 (가스-미성형 동반 확인 후): 산발 가스 위험의 k_share 비율을 벤트 미성형에도 (공통 원인). 목표는 v4b와 같음
+PRIORS_V5 = {**PRIORS_V4, "k_share": ("log", 0.01, 1.0)}
+
+
+def sample_v5(rng, n):
+    global PRIORS
+    keep = PRIORS
+    PRIORS = PRIORS_V5
+    try:
+        out = sample(rng, n)
+    finally:
+        PRIORS = keep
+    for d in out:
+        d["ep_len_min"] = 1
+    return out

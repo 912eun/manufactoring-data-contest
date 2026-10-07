@@ -14,6 +14,7 @@
   실험 (bench.lab_ensemble과 같은 정의): E1 유형별 검출, E2 정책 P0~P4 + 같은 검사량 무작위, E4 ARL0. 제품당 기본 60일
   --abc: 하루마다 history matching 400세트를 ABC 가중치(bench.abc_weights)로 추출 (2026-10-07 추가; 습도 효과를 실측 쪽으로).
           결과 파일 접두어 wm_abc_
+  --v5: history matching v5 앙상블 (벤트 v2 + 로트 성향 + 에피소드·수분 구간 길이 + 공통 원인). 접두어 wm_v5_
   --v2: 벤트 v2 앙상블(outputs/twin/v2/hm_accepted.csv), 벤트 막힘을 날짜 사이에 이어 가고 정비 주기(pm_interval)마다 초기화. 접두어 wm_v2_
   비교: 같은 하루 구조에서 twin 공정값(실측 잔차 프로필) 기반 결과와 나란히 (bench.lab_ensemble 결과)
 결과: outputs/bench/wm_{models,policies,gain,arl}.csv
@@ -133,17 +134,19 @@ def main():
     n_days = int(next((a.split("=")[1] for a in sys.argv if a.startswith("--days=")), N_DAYS))
     v9, model = world()
     stats = z_stats(ours())
-    abc, v2 = "--abc" in sys.argv, "--v2" in sys.argv
+    abc, v2 = "--abc" in sys.argv, ("--v2" in sys.argv or "--v5" in sys.argv)
+    hmv = "v5" if "--v5" in sys.argv else "v2"                         # --v5: 로트 성향·가스 시간 구조·공통 원인 (history matching v5)
     if v2:
-        H = pd.read_csv(OUT_DIR / "twin" / "v2" / "hm_accepted.csv")
-        ens, wts = H[["set"] + list(PRIORS) + ["pm_interval"]].to_dict("records"), None
+        H = pd.read_csv(OUT_DIR / "twin" / hmv / "hm_accepted.csv")
+        extra = [c for c in ("pm_interval", "lot_sd", "ep_len_max", "ep_len_min", "moist_len", "k_share") if c in H.columns]
+        ens, wts = H[["set"] + list(PRIORS) + extra].to_dict("records"), None
     elif abc:
         H = pd.read_csv(OUT_DIR / "twin" / "hm_weighted.csv")
         ens, wts = H[["set"] + list(PRIORS)].to_dict("records"), H["w"].to_numpy()
     else:
         ens = pd.read_csv(OUT_DIR / "twin" / "hm_accepted.csv")[["set"] + list(PRIORS)].to_dict("records")
         wts = None
-    pre = "wm_v2_" if v2 else ("wm_abc_" if abc else "wm_")
+    pre = ("wm_v5_" if hmv == "v5" else "wm_v2_") if v2 else ("wm_abc_" if abc else "wm_")
     mrows, prows, arl = [], [], []
     for prod in ("CN7", "RG3"):
         dets = {n: det.load(n, prod) for n in det.REGISTRY}

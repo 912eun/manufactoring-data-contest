@@ -97,6 +97,9 @@ class Params:
     rh_z: float | None = None             # 그날 습도 z (None이면 하루마다 N(0,1)). 수분 이상·산발 가스 발생률 × rh_rr^z
     order_moist: float = 0.0              # 생산지시 교체 시 건조 이상 구간 시작 확률 × rh_rr^z (새 재료 로트 흡습·건조 부족:
                                           #   Ascend 기술 자료, 건조 가이드 '노출 펠릿 30분 안 재흡습'). history matching wave 2에서 추가
+    k_share: float = 0.0                  # 산발 가스 위험의 이 비율만큼 벤트 미성형 위험에도 더함 (공통 원인: 재료·수분이 가스와 미성형을 함께. RG3 가스-미성형 근접 11/22)
+    lot_sd: float = 0.0                   # 로트별 불량 성향 (로그정규 SD). 생산지시 교체·하루 시작마다 새 배율, 가스·벤트 미성형·산발 확률에 곱함
+                                          #   (2026-10-07: 실측 로트 불량률 분포가 시뮬보다 로트 간 퍼짐 큼 — analysis/lot_dispersion.py)
     rh_rr: float = 1.0                    # 습도 1SD당 배율 (로트 분석 1.30 → bench.lab에서 사용)
 
 
@@ -127,6 +130,7 @@ class Day:
     pos: np.ndarray                # 세션 내 위치
     cold: np.ndarray               # 그 세션이 냉간 기동인지
     a_event: np.ndarray            # A형 사건 샷
+    lotf: np.ndarray               # 로트별 불량 성향 배율
     since: np.ndarray              # 마지막 재시작(냉간 기동 또는 생산지시 교체) 후 샷 수 (없으면 큰 값)
     restart_w: np.ndarray          # 그 재시작의 초기형 위험 배율
     order: np.ndarray              # 생산지시 교체 샷
@@ -180,6 +184,9 @@ def generate_day(rng, p: Params) -> Day:
         X[t0:end] += rng.normal(0, 1, 24) * p.order_level_sd * ssd
         since[t0:end] = np.arange(end - t0)
         restart_w[t0:end] = p.order_startup
+    # 로트별 불량 성향: 하루 시작과 생산지시 교체마다 새 배율
+    lot_id = np.cumsum(order) 
+    lotf = np.exp(rng.normal(0, p.lot_sd, lot_id.max() + 1) - p.lot_sd ** 2 / 2)[lot_id] if p.lot_sd > 0 else np.ones(n)
     # 금형 온도 예열
     deficit = np.where(cold, p.cold_deficit, p.warm_deficit) * np.exp(-pos / p.warm_tau)
     for c in ("Mold_Temperature_3", "Mold_Temperature_4"):
@@ -203,8 +210,8 @@ def generate_day(rng, p: Params) -> Day:
     zl = lambda c: (level[:, IDX[c]] - med[IDX[c]]) / max(ssd[IDX[c]], 1e-9)
     zt, zs = zl("Barrel_Temperature_1"), zl("Max_Injection_Speed")
     gas_level = (p.gas_temp_beta * (zt + p.temp_offset) + p.gas_speed_beta * (zs + p.speed_offset))[session]
-    d = Day(p=p, X=X, session=session, pos=pos, cold=cold, a_event=a_event, since=since, order=order, rh=rh, restart_w=restart_w, moist=moist, gas_logit_level=gas_level,
-            u=rng.random((n, 6)), ep_len=rng.integers(p.ep_len_min, p.ep_len_max + 1, n), noise_sensor=rng.normal(0, 1, (n, 3)), v0=float(rng.uniform(0, p.vent_init_max)))
+    d = Day(p=p, X=X, session=session, pos=pos, cold=cold, a_event=a_event, lotf=lotf, since=since, order=order, rh=rh, restart_w=restart_w, moist=moist, gas_logit_level=gas_level,
+            u=rng.random((n, 6)), ep_len=rng.integers(int(p.ep_len_min), int(round(p.ep_len_max)) + 1, n), noise_sensor=rng.normal(0, 1, (n, 3)), v0=float(rng.uniform(0, p.vent_init_max)))
     d.score = adaptive_score(d.X, d.session, res=res)
     return d
 
@@ -253,11 +260,13 @@ def defect_probs(d: Day, t: int, V: float, moist_t: bool | None = None, ep_left:
     p = d.p
     m = d.moist[t] if moist_t is None else moist_t
     lvl = _sigmoid(d.gas_logit_level[t]) * 2          # 세션 온도·속도 수준 배율 (평균 1)
-    g = (p.ep_gas * (ep_left > 0) + p.gas_base * p.rh_rr ** d.rh) * lvl + p.gas_moist * m
-    s = p.ep_short * (0 < ep_left <= p.ep_tail)
+    lf = d.lotf[t]
+    g_spor = (p.gas_base * p.rh_rr ** d.rh * lvl + p.gas_moist * m) * lf
+    g = p.ep_gas * (ep_left > 0) * lvl * lf + g_spor
+    s = p.ep_short * (0 < ep_left <= p.ep_tail) * lf + p.k_share * g_spor
     a = p.a_short * d.a_event[t]
     su = p.startup_p0 * np.exp(-d.since[t] / p.startup_tau) * d.restart_w[t]
-    return np.array([min(g, 1), s, a, su, p.base_p])
+    return np.array([min(g, 1), min(s, 1), a, su, p.base_p * lf])
 
 
 DEFECT_TYPES = ["gas", "short_vent", "short_machine", "startup", "sporadic"]
