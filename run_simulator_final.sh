@@ -32,6 +32,7 @@ $RUN -m bench.wm_lab --days=150 --v5                                # 시험장:
 $RUN -m bench.wm_recall --days=150                                  # 시험장 Recall@검사비율 (팀 주지표 정의)
 $RUN -m analysis.trace_validation --v5                              # 운영 기록 기반 예측 검증
 $RUN -m bench.sim_dataset                                           # 가상 라벨 데이터셋 (학습 200일·검증 60일)
+$RUN -m bench.sensor_sensitivity                                    # 센서 반응 가정 민감도
 $RUN -m bench.sim_model                                             # 가상 데이터 학습 불량 예측 모델 + 센서 설치 효과
 $RUN -m bench.morris --v5                                           # 전역 민감도 (최종 구성, 수 시간)
 
