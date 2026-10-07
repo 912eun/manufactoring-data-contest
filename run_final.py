@@ -13,9 +13,11 @@
     ae_score       재구성 오차 (클수록 평소와 다름). 샷마다 독립
     risk_pct       기준 holdout 샷 중 이 샷보다 점수가 낮은 비율 (0~1, "평소보다 이상한 정도". 불량 확률로 보정한 값은 아니다)
     day_rank       같은 제품·같은 날 예측 대상 샷 중 점수 순위 (1 = 가장 위험)
-    inspect_10/20  그날 상위 10%/20% 검사 대상 여부 (분모 = 그날 예측 대상 샷 수)
+    inspect_now    실시간 검사 대상: 같은 세션 최근 샷 대비 비율(ae_ratio)이 기준 holdout 비율의 90% 분위를 넘음.
+                   샷이 끝나는 즉시 판정한다 (평소 샷의 약 10%가 걸리도록 맞춘 기준). 세션 초반 판정보류 샷은 False
+    inspect_10/20  그날 상위 10%/20% 검사 대상 여부 (분모 = 그날 예측 대상 샷 수). 하루가 끝나야 정해지는 사후 배분용
     ae_ratio, shot_alarm, process_alarm, alarm_withheld
-                   운영 경보(보조): 같은 세션 최근 샷 대비 비율, 경보선 초과, 최근 10샷 중 3샷 초과, 세션 초반 판정보류
+                   운영 경보(보조): 같은 세션 최근 샷 대비 비율, 경보선(99.5% 분위) 초과, 최근 10샷 중 3샷 초과, 세션 초반 판정보류
 - RG3는 공정값으로 불량이 선별되지 않는다(docs/08 [한계]). RG3 점수는 참고용이고, 무작위 샘플링·캐비티 추적 검사를 함께 권장한다.
 결과: outputs/final/{ae_CN7.pt, ae_RG3.pt, predictions_<target>_shots.csv, predictions_<target>_parts.csv, final_info.csv}
 """
@@ -33,6 +35,7 @@ from src.features import production_stream, recording_resolution
 
 FINAL_INPUTS = {"CN7": "cycle15", "RG3": "all24"}   # run_autoencoder 보간 선택 결과 (docs/08 3절)
 BUDGETS = (0.10, 0.20)
+NOW_Q = 0.90          # 실시간 검사 기준: 기준 holdout 비율의 분위
 OUT = OUT_DIR / "final"
 
 
@@ -41,13 +44,14 @@ def train(prod: str, ref: pd.DataFrame) -> tuple[str, ShotAE]:
     return prod, ShotAE(ref, cols, recording_resolution(ref, cols))
 
 
-def score_stream(model: ShotAE, ps: pd.DataFrame, ho_scores: np.ndarray, thr_ratio: float) -> pd.DataFrame:
+def score_stream(model: ShotAE, ps: pd.DataFrame, ho_scores: np.ndarray, thr_ratio: float, thr_now: float) -> pd.DataFrame:
     """품목 생산 흐름 전체를 점수화한다 (적응형 비율은 같은 세션의 앞 샷이 필요해서 흐름 전체에서 계산)."""
     raw = model(ps)
     ratio = adaptive_ratio(ps, raw)
     out = ps[["product", "ts", "src", "session", "pos_in_session"]].assign(
         ae_score=raw, risk_pct=np.searchsorted(np.sort(ho_scores), raw, side="right") / len(ho_scores),
         ae_ratio=ratio.to_numpy(), alarm_withheld=ratio.isna().to_numpy())
+    out["inspect_now"] = (out["ae_ratio"] > thr_now).fillna(False)
     out["shot_alarm"] = (out["ae_ratio"] > thr_ratio).fillna(False)
     out["process_alarm"] = process_alarm(ps, out["shot_alarm"]).to_numpy()
     return out
@@ -83,19 +87,20 @@ def main() -> None:
         m, ps = models[p], stream[stream["product"] == p]
         ho = m(m.holdout)
         ratio_ho = adaptive_ratio(ps, m(ps)).loc[m.holdout.index].dropna()
-        thr_ratio = float(np.quantile(ratio_ho, ALARM_Q))
-        m.save(OUT / f"ae_{p}.pt", inputs=FINAL_INPUTS[p], holdout_scores=ho, threshold_ratio=thr_ratio)
-        sc = score_stream(m, ps, ho, thr_ratio)
+        thr_ratio, thr_now = float(np.quantile(ratio_ho, ALARM_Q)), float(np.quantile(ratio_ho, NOW_Q))
+        m.save(OUT / f"ae_{p}.pt", inputs=FINAL_INPUTS[p], holdout_scores=ho, threshold_ratio=thr_ratio,
+               threshold_now=thr_now)
+        sc = score_stream(m, ps, ho, thr_ratio, thr_now)
         preds.append(meta[meta["product"] == p][["product", "ts", "shot_id", "block_id", "y"]]
                      .merge(sc, on=["product", "ts"], how="left", validate="1:1"))
         info.append(dict(product=p, inputs=FINAL_INPUTS[p], n_inputs=len(m.cols), ref_shots=len(refs[p]),
                          ref_start=refs[p]["ts"].min(), ref_end=refs[p]["ts"].max(), epochs_mean=np.mean(m.epochs),
-                         threshold_raw=m.threshold, threshold_ratio=thr_ratio))
+                         threshold_raw=m.threshold, threshold_ratio=thr_ratio, threshold_now=thr_now))
     pred = day_ranks(pd.concat(preds, ignore_index=True))
     assert pred["ae_score"].notna().all(), "예측 대상 샷이 생산 흐름에 없음"
 
-    cols = ["product", "shot_id", "ts", "block_id", "ae_score", "risk_pct", "day_rank", "inspect_10", "inspect_20",
-            "ae_ratio", "shot_alarm", "process_alarm", "alarm_withheld"]
+    cols = ["product", "shot_id", "ts", "block_id", "ae_score", "risk_pct", "inspect_now", "day_rank", "inspect_10",
+            "inspect_20", "ae_ratio", "shot_alarm", "process_alarm", "alarm_withheld"]
     pred[cols].to_csv(OUT / f"predictions_{target}_shots.csv", index=False, encoding="utf-8-sig")
     rows = pd.read_parquet(OUT_DIR / "data" / f"{'external' if target == 'external' else 'labeled'}_rows.parquet")
     parts = rows[["_id", "product", "ts", "side", "PART_NAME"]].merge(pred[cols], on=["product", "ts"], how="inner")
@@ -113,7 +118,9 @@ def main() -> None:
             r = {f"found@{k:.0%}": sum(M.fold_metrics(f)[f"found@{k:.0%}"] for _, f in g.groupby("block_id"))
                  for k in BUDGETS}
             print(f"[최종 확인] {p}: 불량 {int(g['y'].sum())}샷 중 10% 검사 {r['found@10%']:.1f}, 20% 검사 {r['found@20%']:.1f}"
-                  f" / 경보 샷 비율 {g['shot_alarm'].mean():.1%}, 판정보류 {g['alarm_withheld'].mean():.1%}")
+                  f" / 실시간 검사 {int(g['inspect_now'].sum())}샷({g['inspect_now'].mean():.1%})에서 불량"
+                  f" {int((g['inspect_now'] & (g['y'] == 1)).sum())}샷 / 경보 샷 비율 {g['shot_alarm'].mean():.1%},"
+                  f" 판정보류 {g['alarm_withheld'].mean():.1%}")
 
 
 if __name__ == "__main__":
