@@ -12,6 +12,8 @@
                        근거: RG3 미성형 실측(계량 시간·위치 유의, 상한 이웃 양품 SD의 1.0~1.4배), Zenodo 17240390(재료 변화 → 계량 시간·절환 압력)
     벤트·가스 에피소드: 공정값 신호 없음 (문헌: 캐비티 가스 센서로만 감지, twin의 추가 센서 모델 사용)
   실험 (bench.lab_ensemble과 같은 정의): E1 유형별 검출, E2 정책 P0~P4 + 같은 검사량 무작위, E4 ARL0. 제품당 기본 60일
+  --abc: 하루마다 history matching 400세트를 ABC 가중치(bench.abc_weights)로 추출 (2026-10-07 추가; 습도 효과를 실측 쪽으로).
+          결과 파일 접두어 wm_abc_
   비교: 같은 하루 구조에서 twin 공정값(실측 잔차 프로필) 기반 결과와 나란히 (bench.lab_ensemble 결과)
 결과: outputs/bench/wm_{models,policies,gain,arl}.csv
 """
@@ -128,7 +130,14 @@ def main():
     n_days = int(next((a.split("=")[1] for a in sys.argv if a.startswith("--days=")), N_DAYS))
     v9, model = world()
     stats = z_stats(ours())
-    ens = pd.read_csv(OUT_DIR / "twin" / "hm_accepted.csv")[["set"] + list(PRIORS)].to_dict("records")
+    abc = "--abc" in sys.argv
+    if abc:
+        H = pd.read_csv(OUT_DIR / "twin" / "hm_weighted.csv")
+        ens, wts = H[["set"] + list(PRIORS)].to_dict("records"), H["w"].to_numpy()
+    else:
+        ens = pd.read_csv(OUT_DIR / "twin" / "hm_accepted.csv")[["set"] + list(PRIORS)].to_dict("records")
+        wts = None
+    pre = "wm_abc_" if abc else "wm_"
     mrows, prows, arl = [], [], []
     for prod in ("CN7", "RG3"):
         dets = {n: det.load(n, prod) for n in det.REGISTRY}
@@ -136,7 +145,7 @@ def main():
         rng = np.random.default_rng(SEED + (0 if prod == "CN7" else 1))
         print(f"{prod}: 문맥 세션 {len(ctxs)}개", flush=True)
         for k in range(n_days):
-            th = ens[rng.integers(len(ens))]
+            th = ens[rng.choice(len(ens), p=wts)] if wts is not None else ens[rng.integers(len(ens))]
             d = make_day(prod, th, rng, v9, model, ctxs, stats)
             Xdf = pd.DataFrame(d.X, columns=FEATS)
             truth = run_day(d, {})["_defect"]
@@ -164,7 +173,7 @@ def main():
     t = pd.DataFrame({"양품 경고 %": 100 * g["good_warn"] / g["good_shots"]})
     for x in TYPES:
         t[f"{TYPE_KO[x]} %"] = 100 * g[f"hit_{x}"] / g[f"n_{x}"].replace(0, np.nan)
-    t.reset_index().to_csv(OUT / "wm_models.csv", index=False)
+    t.reset_index().to_csv(OUT / f"{pre}models.csv", index=False)
     print("[E1 월드 모델 시험장: 유형별 '그 샷~다음 2샷 안 경고' 비율]"); print(t.round(2).to_string())
     P = pd.DataFrame(prows)
     P["found"] = P[[f"found_{x}" for x in TYPES]].sum(1)
@@ -178,14 +187,14 @@ def main():
             bs = [diff[i].sum() / dd[i].sum() for i in (rng.integers(len(dd), size=len(dd)) for _ in range(1000))]
             rows.append({"product": prod, "model": mdl, "비교": f"{a.split()[0]} − 같은 검사량 무작위", "검출 차이 %p": 100 * diff.sum() / dd.sum(),
                          "5%": 100 * np.percentile(bs, 5), "95%": 100 * np.percentile(bs, 95)})
-    gt = pd.DataFrame(rows); gt.to_csv(OUT / "wm_gain.csv", index=False)
+    gt = pd.DataFrame(rows); gt.to_csv(OUT / f"{pre}gain.csv", index=False)
     print("[E2 같은 검사량 무작위 대비]"); print(gt.round(2).to_string(index=False))
     gp = P.groupby(["product", "model", "policy"]).sum(numeric_only=True)
     tp = pd.DataFrame({"검사량 %": 100 * gp["inspected"] / gp["shots"], "검출 %": 100 * gp["found"] / gp["defects"]}).reset_index()
-    tp.to_csv(OUT / "wm_policies.csv", index=False)
+    tp.to_csv(OUT / f"{pre}policies.csv", index=False)
     A = pd.DataFrame(arl).groupby(["product", "model"]).sum()
     A["ARL0"] = A["good_shots"] / A["false_warn"].replace(0, np.nan)
-    A.reset_index().to_csv(OUT / "wm_arl.csv", index=False)
+    A.reset_index().to_csv(OUT / f"{pre}arl.csv", index=False)
     print("[E4 ARL0]"); print(A.round(1).to_string())
 
 

@@ -161,7 +161,8 @@ with tab_wm:
                "데이터 기반 신호(10/16 설비 급변, 재료·수분형 계량 시간 변화)로 얹습니다. 우리 두 제품 데이터는 세션 시작 문맥(32샷)으로만 씁니다.")
     st.markdown("**월드 모델 현실성 판정** (생성/실측 비율 0.5~2, 구분 점수 < 0.2이면 통과)")
     st.dataframe(pd.read_csv(DATA / "wm_gate_summary.csv").round(2), hide_index=True, use_container_width=True)
-    st.caption("같은 공장의 처음 보는 설비에서는 통과, 다른 회사 설비(scatimdata, KAMP #56)에서는 미통과 → 적용 범위 = 같은 공장 설비.")
+    st.caption("같은 공장의 처음 보는 설비에서 정상 공정 흐름(흔들림·순변화·구분 점수)은 통과, 급변 빈도는 설비별로 맞지 않음(반분 판정 0.11배). "
+               "다른 회사 설비(scatimdata, KAMP #56)에서는 미통과 → 적용 범위 = 같은 공장 설비.")
     wd = pd.read_csv(DATA / "wm_days.csv.gz")
     wd = wd[wd["product"] == prod]
     day = st.selectbox("가상 하루", sorted(wd["day"].unique()), format_func=lambda k: f"{k + 1}일차")
@@ -186,6 +187,11 @@ with tab_wm:
     c1.dataframe(pd.read_csv(DATA / "wm_models.csv").round(2), hide_index=True, use_container_width=True)
     c2.dataframe(pd.read_csv(DATA / "wm_gain.csv").round(2), hide_index=True, use_container_width=True)
     st.dataframe(pd.read_csv(DATA / "wm_arl.csv").round(1), hide_index=True, use_container_width=True)
+    st.markdown("**ABC 가중 앙상블(습도 효과를 실측 쪽으로)로 다시 돌린 정책 결과**")
+    st.dataframe(pd.read_csv(DATA / "wm_abc_gain.csv").round(2), hide_index=True, use_container_width=True)
+    st.markdown("**전역 민감도 (Morris μ*): 어떤 메커니즘 파라미터가 결과를 좌우하나**")
+    mo = pd.read_csv(DATA / "morris.csv")
+    st.dataframe(mo.pivot_table(index="param", columns="output", values="mu_star").round(2), use_container_width=True)
     st.markdown("**외부 데이터: 재료 변화가 공정값에 드러나는 정도** (Zenodo 17240390, West & Klute 2025; 기준 구간 SD 단위)")
     ze = pd.read_csv(DATA / "zenodo_effects.csv")
     st.dataframe(ze.groupby("fam").median(numeric_only=True).round(1), use_container_width=True)
