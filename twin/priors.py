@@ -60,3 +60,18 @@ def sample(rng, n: int) -> list[dict]:
             d[name] = float(np.exp(np.log(lo) + x * (np.log(hi) - np.log(lo)))) if kind == "log" else float(lo + x * (hi - lo))
         out.append(d)
     return out
+
+
+# 벤트 v2 (2026-10-07, 예측 검증 후): 실측 불량이 가동 후반에 몰리지 않음(CN7 p 0.26, RG3 p 0.98) → 하루 안 누적·매일 초기화 구조 반증.
+#   문헌(정비 1만~5만 샷, 수지에 따라 수천~수만 샷)대로 며칠에 걸쳐 쌓이고 정비 때 초기화. 막힘 속도 범위를 문헌 쪽으로 좁힘
+PRIORS_V2 = {**PRIORS, "vent_rate": ("log", 1 / 30000, 1 / 2000), "pm_interval": ("lin", 10000, 50000)}
+
+
+def sample_v2(rng, n):
+    global PRIORS
+    keep = PRIORS
+    PRIORS = PRIORS_V2
+    try:
+        return sample(rng, n)
+    finally:
+        PRIORS = keep

@@ -12,6 +12,7 @@
      - 습도 로트 RR: 로트 불량 수 ~ 그날 습도 z, offset log(샷 수) Poisson 회귀
   4. 시뮬레이션 분산: 예비 실행(세트 6개 × 시드 4개)에서 요약통계별 반복 간 SD의 중앙값
   5. 비타당도 I = |sim − obs| / sqrt(관측² + 불일치² + 시뮬²), 모든 목표에서 I < 3이면 타당한 세트 (Vernon et al. 2010의 3σ 규칙)
+--v2: 벤트 v2 (며칠 누적 + 정비 초기화, twin/priors.PRIORS_V2). 결과는 outputs/twin/v2/
 결과: outputs/twin/hm_all.csv, hm_accepted.csv, hm_summary.csv (wave 1 결과는 outputs/twin/wave1/)
 """
 from concurrent.futures import ProcessPoolExecutor
@@ -34,17 +35,25 @@ _PROF = {}
 
 def profile(prod):
     if prod not in _PROF:
-        _PROF[prod] = load_profile(OUT / f"profile_{prod}.npz")
+        _PROF[prod] = load_profile(OUT_DIR / "twin" / f"profile_{prod}.npz")
     return _PROF[prod]
 
 
 def simulate(theta: dict, seed: int) -> dict:
     rng = np.random.default_rng(seed)
+    theta = dict(theta)
+    pm = theta.pop("pm_interval", None)                                 # 벤트 v2
     lots, gas, gas_only, near, startup, anyd, in_w_bad, in_w_good, n_bad, n_good = [], 0, 0, 0, 0, 0, 0, 0, 0, 0
     for prod in ("CN7", "RG3"):
         p = replace(T.Params(), profile=profile(prod), order_rate=ORDER_RATE, **theta)
+        V, since_pm = (rng.uniform(0, p.vent_rate * pm), rng.uniform(0, pm)) if pm else (None, 0)
         for _ in range(N_DAYS):
             d = T.generate_day(rng, p)
+            if pm:                                                          # 며칠 누적, 정비 주기마다 초기화
+                if since_pm >= pm:
+                    V, since_pm = 0.0, 0
+                d.v0 = V
+                V += p.vent_rate * len(d.X); since_pm += len(d.X)
             D = run_day(d, {})["_defect"]
             a = D.any(1)
             short = D[:, 1] | D[:, 2]
@@ -84,8 +93,15 @@ def _job(args):
 
 
 def main():
+    global OUT
+    import sys
+    from twin.priors import sample_v2, PRIORS_V2
+    v2 = "--v2" in sys.argv
+    if v2:
+        OUT = OUT_DIR / "twin" / "v2"; OUT.mkdir(parents=True, exist_ok=True)
     rng = np.random.default_rng(SEED)
-    sets = sample(rng, N_SETS)
+    sets = sample_v2(rng, N_SETS) if v2 else sample(rng, N_SETS)
+    pri = PRIORS_V2 if v2 else PRIORS
     with ProcessPoolExecutor(8) as ex:
         pilot = list(ex.map(_job, [(i, sets[i], SEED + 100 + r) for i in range(6) for r in range(4)]))
         P = pd.DataFrame(pilot)
@@ -104,7 +120,7 @@ def main():
     print(f"타당한 세트: {len(acc)}/{len(A)}")
     print("목표별 통과율:", {k: round(float((A[f'I_{k}'] < 3).mean()), 2) for k in TARGETS})
     rows = []
-    for name, (kind, lo, hi) in PRIORS.items():
+    for name, (kind, lo, hi) in pri.items():
         q = acc[name].quantile([0.05, 0.5, 0.95]) if len(acc) else pd.Series([np.nan] * 3)
         rows.append({"parameter": name, "prior": f"{lo:.4g}~{hi:.4g} ({kind})", "accepted_5%": q.iloc[0], "median": q.iloc[1], "accepted_95%": q.iloc[2]})
     S = pd.DataFrame(rows)

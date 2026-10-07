@@ -24,7 +24,8 @@ TABLES = ("sim_gate.csv", "twin_gate.csv", "e1_falsealarm.csv", "e1_by_reason.cs
           "lab_models.csv", "lab_policies.csv", "lab_policy_gain.csv", "lab_conditions.csv", "lab_robust.csv",
           "ens_models.csv", "ens_gain.csv", "ens_intensity.csv", "ens_arl.csv",
           "wm_models.csv", "wm_gain.csv", "wm_arl.csv", "wm_gate_summary.csv", "wm_days.csv.gz", "zenodo_effects.csv",
-          "wm_abc_gain.csv", "morris.csv")
+          "wm_abc_gain.csv", "morris.csv",
+          "sensor_value.csv", "sensor_lot.csv", "trace_validation_v2.csv", "wm_v2_gain.csv")
 
 
 def timeline() -> pd.DataFrame:
