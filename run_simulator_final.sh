@@ -29,6 +29,7 @@ $RUN -m analysis.lot_dispersion
 # 3. 최종 모델 연결 (bench/detectors.py REGISTRY["final_ae"], 학습 결과 outputs/bench/final_ae_*.pt 캐시)
 $RUN -m bench.run all --models=ae,final_ae,iforest,speed_rule      # 실측 오경보(E1)·실측 세션 주입(E2)
 $RUN -m bench.wm_lab --days=150 --v5                                # 시험장: 유형별 검출, 정책 P0~P4, ARL0
+$RUN -m bench.wm_recall --days=150                                  # 시험장 Recall@검사비율 (팀 주지표 정의)
 $RUN -m analysis.trace_validation --v5                              # 운영 기록 기반 예측 검증
 $RUN -m bench.morris --v5                                           # 전역 민감도 (최종 구성, 수 시간)
 
