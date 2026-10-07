@@ -10,7 +10,11 @@ python run_preprocess.py   # 전처리 → outputs/data/
 python run_splits.py       # 평가 분할 3종 → outputs/splits/
 python run_eval.py         # 모델 7종 보간 평가 + 외삽 확인 → outputs/eval/ (약 1분)
 python run_eval.py --drop-rpm   # (보조) Average_Screw_RPM 제외 23개 입력으로 같은 평가 → outputs/eval_no_rpm/
+<<<<<<< HEAD
 python run_eval.py --models lightgbm,iforest,lgbm_iforest   # 실험 모델만 골라 평가 + 판정 분할 표 → outputs/eval_variants/
+=======
+python run_autoencoder.py  # 샷 단위 오토인코더(PyTorch): 보간으로 설정 선택 + 외삽 확인 → outputs/autoencoder/ (8코어 약 15분)
+>>>>>>> origin/develop
 python build_merged.py     # (선택) 병합데이터셋: 대회 파일 + 원본 메타 열, 외삽셋 → outputs/merged/
 ```
 
@@ -29,6 +33,7 @@ python build_merged.py     # (선택) 병합데이터셋: 대회 파일 + 원본
 ├── run_preprocess.py      전처리 진입점
 ├── run_splits.py          평가 분할 진입점 (forward / block_out / group5, 누수 자기 검사)
 ├── run_eval.py            평가 진입점 (분할 파일만 읽어 fold마다 학습·예측 → 지표 요약, 외삽 확인)
+├── run_autoencoder.py     오토인코더 평가 진입점 (과거 생산 샷으로 학습, 보간 점수로 설정 선택, 외삽 확인)
 ├── build_merged.py        병합데이터셋 생성 (단독 실행, src/ 미사용. 열 설명은 docs/06)
 ├── CLAUDE.md              Claude Code 작업 규칙 (평가 가이드 준수, 설계안 먼저 승인)
 ├── requirements.txt       실행 확인된 패키지 버전 (Python 3.13.5)
@@ -39,7 +44,8 @@ python build_merged.py     # (선택) 병합데이터셋: 대회 파일 + 원본
 │   ├── gate.py            운영용 입력 검문 input_gate (점수화 전에 학습 범위 밖 기록 거르기)
 │   ├── splits.py          샷 표(블록·사건·가동 초기), 분할 3종, assert_no_leak, fold 요약
 │   ├── models.py          기준선·모델 7종 (고정 하이퍼파라미터, 학습 fold 안 표준화). 새 모델은 MODELS에 추가
-│   ├── features.py        상대 특징 rolling_rz (팀원 _rz 수정본, 기본 입력에는 미포함)
+│   ├── features.py        상대 특징 rolling_rz (팀원 _rz 수정본, 기본 입력에는 미포함), 생산 흐름 production_stream
+│   ├── autoencoder.py     샷 단위 오토인코더(PyTorch), 과거 기준 샷, 적응형 비율, 공정 경보
 │   └── metrics.py         평가 지표: Recall@k(동점 기대값), Wilson CI, 사건 Recall, Lift, AP/AUROC, 원형 순열 p, 불량률 보정 Precision
 ├── docs/
 │   ├── 01_preprocessing.md        전처리 단계 P1~P13, "세팅"이란, 저장 파일, 운영 검문
@@ -48,9 +54,10 @@ python build_merged.py     # (선택) 병합데이터셋: 대회 파일 + 원본
 │   ├── 04_relative_features.md    _rz 수정 사항, 실험 결과(미채택 이유, 이전 구성 수치), 사용법
 │   ├── 05_methods_not_adopted.md  검토했으나 채택하지 않은 방법 4가지와 공통 결론 (이전 구성 수치)
 │   ├── 06_merged_dataset.md       병합데이터셋 파일·열 정의와 사용 시 주의점
+│   ├── 08_autoencoder.md          오토인코더 설계·선택 규칙·결과·한계, 확장 방법
 │   ├── guide/                     팀 합의 평가 설계 가이드와 평가지표 정의
 │   └── archive/                   이전 정리본과 이전 구성(라벨 5,230행)의 평가 결과
-└── outputs/               실행 시 생성 (data/, data/set_aside/, splits/, eval/, eval_no_rpm/, merged/)
+└── outputs/               실행 시 생성 (data/, data/set_aside/, splits/, eval/, eval_no_rpm/, autoencoder/, merged/)
 ```
 
 ## 데이터 구성

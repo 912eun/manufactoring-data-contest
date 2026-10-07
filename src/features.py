@@ -60,6 +60,25 @@ def rolling_rz(shots: pd.DataFrame, cols: list[str] = FEATS, window: int = 30, m
     return pd.concat(out).loc[shots.index]
 
 
+def production_stream(out_dir=None) -> pd.DataFrame:
+    """정제된 비라벨·보간·외삽 샷을 합친 생산 흐름. 라벨 열은 넣지 않는다 (비지도 기준·가동 위치 계산용).
+
+    보간 라벨 샷은 비라벨 파일에서 중복으로 빠져 있으므로 합쳐야 실제 생산 순서가 복원된다.
+    세션 = 같은 품목에서 샷 간격이 BLOCK_GAP_MIN분을 넘으면 새로 시작. pos_in_session = 세션 안 순서(0부터).
+    주의: 라벨 블록 시작은 생산 세션 시작이 아니다 (예: CN7 10/16 라벨 블록은 세션 65번째 샷부터).
+    """
+    from .config import BLOCK_GAP_MIN, OUT_DIR
+    d = (out_dir or OUT_DIR) / "data"
+    parts = [pd.read_parquet(d / f"{k}_shots.parquet")[["product", "ts"] + FEATS].assign(src=k)
+             for k in ("unlabeled", "labeled", "external")]
+    s = pd.concat(parts, ignore_index=True).sort_values(["product", "ts"], kind="mergesort")
+    assert not s.duplicated(["product", "ts"]).any(), "생산 흐름에 같은 샷이 두 번 있음"
+    gap = s.groupby("product")["ts"].diff().dt.total_seconds().div(60)
+    s["session"] = (gap.isna() | (gap > BLOCK_GAP_MIN)).groupby(s["product"]).cumsum().astype(int)
+    s["pos_in_session"] = s.groupby(["product", "session"]).cumcount()
+    return s.reset_index(drop=True)
+
+
 def restart_segments(shots: pd.DataFrame, gap_minutes: float = 30) -> pd.Series:
     """재가동(같은 품목에서 샷 간격 > gap_minutes)마다 증가하는 구간 id. rolling_rz(reset=...)에 넘긴다."""
     order = shots.sort_values(["product", "ts"], kind="mergesort")
