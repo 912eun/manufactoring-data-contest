@@ -27,8 +27,43 @@ v9.WorldV9 = WorldV10
 v9.OUT = WOUT / "v10"
 v9.HOLD_CONST = True
 
+def split_select():
+    """선택 편향 제거 (2026-10-07, 결과 보기 전 고정): 보류 흐름 14개를 흐름 단위로 무작위 반분(seed 42).
+    A 절반의 세션(최대 40)에서 같은 후보·점수로 체크포인트 선택 → B 절반의 세션(최대 40)에서 판정. 둘 다 v9.evaluate, 설정값 유지 규칙 적용."""
+    import numpy as np
+    import pandas as pd
+    from . import v4, v8
+    rng = np.random.default_rng(v9.SEED)
+    df = pd.read_parquet(WOUT / "shots.parquet", columns=["stream", "session", "split", "gap_s"] + v9.ZC)
+    va = df[df["split"] == "val"]
+    d = va.groupby(["stream", "session"])[v9.ZC].diff().abs().to_numpy(); d[d >= 50] = np.nan
+    dthr = np.nanquantile(d, 0.999, axis=0)
+    streams = sorted(va["stream"].unique())
+    A = set(rng.choice(streams, len(streams) // 2, replace=False))
+    res = v4.stream_res()
+    out = {}
+    for half, keep in (("A", lambda s: s in A), ("B", lambda s: s not in A)):
+        S = v8.session_starts(va[va["stream"].map(keep)])
+        S = [S[i] for i in rng.choice(len(S), min(40, len(S)), replace=False)]
+        for s in S:
+            s["r"] = res[s["stream"]]
+        out[half] = S
+    rows = []
+    for it in v9.CAND:
+        r = {"half": "A(선택)", "iter": it, **v9.evaluate(out["A"], v9.load9(it), rng, dthr)}
+        rows.append(r); print(r, flush=True)
+    t = pd.DataFrame(rows)
+    best = int(t.loc[t["score"].idxmin(), "iter"])
+    rb = {"half": "B(판정)", "iter": best, **v9.evaluate(out["B"], v9.load9(best), rng, dthr)}
+    print("B 판정:", rb, flush=True)
+    pd.concat([t, pd.DataFrame([rb])]).to_csv(v9.OUT / "split_select.csv", index=False)
+    print("A 흐름:", sorted(A))
+
+
 if __name__ == "__main__":
     step = sys.argv[1] if len(sys.argv) > 1 else "all"
+    if step == "split":
+        split_select()
     if step in ("train", "all"):
         v9.train()
     if step in ("select", "all"):
