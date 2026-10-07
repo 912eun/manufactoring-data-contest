@@ -11,6 +11,7 @@ python run_splits.py       # 평가 분할 3종 → outputs/splits/
 python run_eval.py         # 모델 7종 보간 평가 + 외삽 확인 → outputs/eval/ (약 1분)
 python run_eval.py --drop-rpm   # (보조) Average_Screw_RPM 제외 23개 입력으로 같은 평가 → outputs/eval_no_rpm/
 python run_autoencoder.py  # 샷 단위 오토인코더(PyTorch): 보간으로 설정 선택 + 외삽 확인 → outputs/autoencoder/ (8코어 약 15분)
+python run_final.py        # 최종 모델: 제공 데이터 전체로 AE 학습·저장 + 외삽 기간 예측 파일 → outputs/final/ (약 5분)
 python build_merged.py     # (선택) 병합데이터셋: 대회 파일 + 원본 메타 열, 외삽셋 → outputs/merged/
 ```
 
@@ -30,6 +31,7 @@ python build_merged.py     # (선택) 병합데이터셋: 대회 파일 + 원본
 ├── run_splits.py          평가 분할 진입점 (forward / block_out / group5, 누수 자기 검사)
 ├── run_eval.py            평가 진입점 (분할 파일만 읽어 fold마다 학습·예측 → 지표 요약, 외삽 확인)
 ├── run_autoencoder.py     오토인코더 평가 진입점 (과거 생산 샷으로 학습, 보간 점수로 설정 선택, 외삽 확인)
+├── run_final.py           최종 모델 진입점 (제품별 AE를 제공 데이터 전체로 학습·저장, 예측 파일 생성)
 ├── build_merged.py        병합데이터셋 생성 (단독 실행, src/ 미사용. 열 설명은 docs/06)
 ├── CLAUDE.md              Claude Code 작업 규칙 (평가 가이드 준수, 설계안 먼저 승인)
 ├── requirements.txt       실행 확인된 패키지 버전 (Python 3.13.5)
@@ -50,10 +52,10 @@ python build_merged.py     # (선택) 병합데이터셋: 대회 파일 + 원본
 │   ├── 04_relative_features.md    _rz 수정 사항, 실험 결과(미채택 이유, 이전 구성 수치), 사용법
 │   ├── 05_methods_not_adopted.md  검토했으나 채택하지 않은 방법 4가지와 공통 결론 (이전 구성 수치)
 │   ├── 06_merged_dataset.md       병합데이터셋 파일·열 정의와 사용 시 주의점
-│   ├── 08_autoencoder.md          오토인코더 설계·선택 규칙·결과·한계, 확장 방법
+│   ├── 08_autoencoder.md          오토인코더 설계·선택 규칙·결과·한계, 확장 방법, 최종 모델(run_final)
 │   ├── guide/                     팀 합의 평가 설계 가이드와 평가지표 정의
 │   └── archive/                   이전 정리본과 이전 구성(라벨 5,230행)의 평가 결과
-└── outputs/               실행 시 생성 (data/, data/set_aside/, splits/, eval/, eval_no_rpm/, autoencoder/, merged/)
+└── outputs/               실행 시 생성 (data/, data/set_aside/, splits/, eval/, eval_no_rpm/, autoencoder/, final/, merged/)
 ```
 
 ## 데이터 구성
