@@ -183,7 +183,7 @@ def main():
                 for tag, ref in (("P0 무작위(P3와 같은 검사량)", "P3 P2+습도가중 무작위1%"), ("P0' 무작위(P4와 같은 검사량)", "P4 P3+추가 센서")):
                     res[tag] = run_pol(d, np.zeros(len(d.X)), np.inf, {"r_rand": res[ref]["inspected"] / len(d.X)}, k)
                 for name, o in res.items():
-                    prows.append({"product": prod, "model": n, "day": k, "policy": name, "shots": o["shots"], "inspected": o["inspected"],
+                    prows.append({"product": prod, "model": n, "day": k, "set": th.get("set", -1), "policy": name, "shots": o["shots"], "inspected": o["inspected"],
                                   "defects": o["defects"], **{f"n_{t}": o[f"n_{t}"] for t in TYPES}, **{f"found_{t}": o[f"found_{t}"] for t in TYPES}})
             if (k + 1) % 10 == 0:
                 print(f"  {prod} {k + 1}/{n_days}일", flush=True)
@@ -207,7 +207,27 @@ def main():
             bs = [diff[i].sum() / dd[i].sum() for i in (rng.integers(len(dd), size=len(dd)) for _ in range(1000))]
             rows.append({"product": prod, "model": mdl, "비교": f"{a.split()[0]} − 같은 검사량 무작위", "검출 차이 %p": 100 * diff.sum() / dd.sum(),
                          "5%": 100 * np.percentile(bs, 5), "95%": 100 * np.percentile(bs, 95)})
-    gt = pd.DataFrame(rows); gt.to_csv(OUT / f"{pre}gain.csv", index=False)
+    gt = pd.DataFrame(rows)
+    # 세트 간 불확실성 (2026-10-07 추가): 하루 부트스트랩은 같은 앙상블 안 표본 잡음만 반영. 메커니즘 크기 불확실성은
+    #   (a) 2일 이상 뽑힌 세트별 이득의 양수 비율 (b) 세트 단위 군집 부트스트랩 90% (세트를 다시 뽑고 그 세트의 날을 모두 포함)
+    P.to_csv(OUT / f"{pre}policy_days.csv.gz", index=False)
+    srows = []
+    for (prod, mdl), g2 in P.groupby(["product", "model"]):
+        pv = g2.pivot_table(index=["set", "day"], columns="policy", values=["found", "defects"], aggfunc="sum")
+        for a, b in (("P3 P2+습도가중 무작위1%", "P0 무작위(P3와 같은 검사량)"), ("P4 P3+추가 센서", "P0' 무작위(P4와 같은 검사량)")):
+            d = pd.DataFrame({"diff": pv[("found", a)] - pv[("found", b)], "dd": pv[("defects", b)]}).groupby(level="set").agg(["sum", "size"])
+            ok = d[("diff", "size")] >= 2
+            per = d.loc[ok, ("diff", "sum")] / d.loc[ok, ("dd", "sum")].replace(0, np.nan)
+            sets = d.index.to_numpy()
+            bs = []
+            for _ in range(1000):
+                pick = rng.choice(sets, len(sets))
+                bs.append(d.loc[pick, ("diff", "sum")].sum() / d.loc[pick, ("dd", "sum")].sum())
+            srows.append({"product": prod, "model": mdl, "비교": f"{a.split()[0]} − 같은 검사량 무작위", "세트 수": int(ok.sum()),
+                          "이득>0 세트 비율": float((per > 0).mean()), "세트별 이득 중앙값 %p": 100 * float(per.median()),
+                          "세트 부트스트랩 5%": 100 * np.percentile(bs, 5), "세트 부트스트랩 95%": 100 * np.percentile(bs, 95)})
+    gt = gt.merge(pd.DataFrame(srows), on=["product", "model", "비교"])
+    gt.to_csv(OUT / f"{pre}gain.csv", index=False)
     print("[E2 같은 검사량 무작위 대비]"); print(gt.round(2).to_string(index=False))
     gp = P.groupby(["product", "model", "policy"]).sum(numeric_only=True)
     tp = pd.DataFrame({"검사량 %": 100 * gp["inspected"] / gp["shots"], "검출 %": 100 * gp["found"] / gp["defects"]}).reset_index()
@@ -227,14 +247,17 @@ def export_days(n=3):
     from bench.sim import ours, z_stats
     v9, model = world()
     stats = z_stats(ours())
-    ens = pd.read_csv(OUT_DIR / "twin" / "hm_accepted.csv")[["set"] + list(PRIORS)].to_dict("records")
+    H = pd.read_csv(OUT_DIR / "twin" / "v5" / "hm_accepted.csv")             # 최종 구성 (history matching v5)
+    extra = [c for c in ("pm_interval", "lot_sd", "ep_len_max", "ep_len_min", "moist_len", "k_share") if c in H.columns]
+    ens = H[["set"] + list(PRIORS) + extra].to_dict("records")
     rows = []
     for prod in ("CN7", "RG3"):
         dets = {n_: det.load(n_, prod) for n_ in det.REGISTRY}
         ctxs = contexts(prod)
         rng = np.random.default_rng(SEED + 99)
         for k in range(n):
-            d = make_day(prod, ens[rng.integers(len(ens))], rng, v9, model, ctxs, stats)
+            th = ens[rng.integers(len(ens))]
+            d = make_day(prod, th, rng, v9, model, ctxs, stats, rng.uniform(0, th["vent_rate"] * th["pm_interval"]))
             Xdf = pd.DataFrame(d.X, columns=FEATS)
             truth = run_day(d, {})["_defect"]
             typ = np.array([""] * len(d.X), dtype=object)

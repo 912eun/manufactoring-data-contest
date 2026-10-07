@@ -30,7 +30,11 @@ st.set_page_config(page_title="사출 공정 경보·실험 환경", page_icon="
 
 BLUE, ORANGE, AQUA, YELLOW, MAGENTA, VIOLET, RED, GRAY = "#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#4a3aa7", "#e34948", "#8a8984"
 INK2 = "#52514e"
-MODEL_KO = {"ae": "AE (팀원 모델 재구현, 임시)", "iforest": "Isolation Forest", "speed_rule": "사출속도 규칙"}
+MODEL_KO = {"final_deploy": "최종 AE (배포 설정)", "final_ae": "최종 AE (첫 라벨 전 학습, 실측 평가용)",
+            "ae": "AE (이전 재구현)", "iforest": "Isolation Forest", "speed_rule": "사출속도 규칙"}
+MODEL_COLOR = [VIOLET, BLUE, GRAY, ORANGE, AQUA]
+PRECOMP = ("final_deploy", "final_ae")                        # torch가 필요한 최종 모델: app/export_data.py가 점수를 미리 계산
+LIVE = ("ae", "iforest", "speed_rule")
 PERIOD_KO = {"train": "모델 학습 30일", "unlabeled": "비라벨", "interp": "보간(제공 라벨)", "extrap": "외삽(10/27~)"}
 TYPE_KO = {"gas": "가스", "short_vent": "벤트 미성형", "short_machine": "설비 급변 미성형", "startup": "초기(기동·교체)", "sporadic": "산발"}
 TYPE_COLOR = {"가스": ORANGE, "벤트 미성형": MAGENTA, "설비 급변 미성형": RED, "초기(기동·교체)": YELLOW, "산발": GRAY}
@@ -51,6 +55,10 @@ def load_detector(name, prod):
 
 @st.cache_data
 def real_scores(name, prod):
+    if name in PRECOMP:
+        f = pd.read_csv(DATA / "final_scores.csv.gz")
+        f = f[f["product"] == prod].reset_index(drop=True)
+        return f[f"score_{name}"].to_numpy(), float(pd.read_csv(DATA / "final_thr.csv").set_index(["product", "model"]).loc[(prod, name), "thr"])
     g, d = load_timeline()[prod], load_detector(name, prod)
     s = np.concatenate([d.score(b[FEATS], np.zeros(len(b), int)) for _, b in g.groupby("session", sort=False)])
     return s, float(d.thr)
@@ -67,8 +75,9 @@ def after_order(g, n):
 with st.sidebar:
     st.header("공통 설정")
     prod = st.selectbox("제품", ["CN7", "RG3"])
-    model = st.selectbox("탐지 모델", list(det.REGISTRY), format_func=lambda m: MODEL_KO.get(m, m))
-    st.caption("최종 모델이 정해지면 bench/detectors.py의 REGISTRY에 추가하면 모든 화면에 나타납니다.")
+    model = st.selectbox("탐지 모델", list(MODEL_KO), format_func=lambda m: MODEL_KO.get(m, m))
+    st.caption("최종 모델 = 팀 최종 AE(run_final.py 경보 모델: CN7 사이클 13변수·직전 30일, RG3 24변수·과거 전체, 같은 세션 기준 비율, "
+               "holdout 99.5% 경보선). '배포 설정'은 제공 기간 끝까지 학습(라벨 기간 포함), '실측 평가용'은 첫 라벨 전까지만 학습.")
 
 st.title("사출 공정 경보 운영 · 실험 환경")
 tab_ops, tab_wm, tab_lab, tab_res, tab_about = st.tabs(["운영 (실측)", "실험 환경: 학습형 월드 모델", "실험 환경: 메커니즘 시뮬레이터", "검증·실험 결과", "파이프라인 · 모델 연결"])
@@ -161,7 +170,7 @@ with tab_wm:
                "데이터 기반 신호(10/16 설비 급변, 재료·수분형 계량 시간 변화)로 얹습니다. 우리 두 제품 데이터는 세션 시작 문맥(32샷)으로만 씁니다.")
     st.markdown("**월드 모델 현실성 판정** (생성/실측 비율 0.5~2, 구분 점수 < 0.2이면 통과)")
     st.dataframe(pd.read_csv(DATA / "wm_gate_summary.csv").round(2), hide_index=True, use_container_width=True)
-    st.caption("같은 공장의 처음 보는 설비에서 정상 공정 흐름(흔들림·순변화·구분 점수)은 통과, 급변 빈도는 설비별로 맞지 않음(반분 판정 0.11배). "
+    st.caption("같은 공장의 처음 보는 설비에서 정상 공정 흐름(흔들림·순변화·구분 점수)은 통과, 급변 건수는 고정 판정 표본에서 1.0~1.8배(90% 구간이 1 포함, CN7·RG3 대회 기간은 5.9배 과다 → 설비 급변은 메커니즘으로 따로 넣음). "
                "다른 회사 설비(scatimdata, KAMP #56)에서는 미통과 → 적용 범위 = 같은 공장 설비.")
     wd = pd.read_csv(DATA / "wm_days.csv.gz")
     wd = wd[wd["product"] == prod]
@@ -182,11 +191,11 @@ with tab_wm:
                                                  range=list(TYPE_COLOR.values()) + [BLUE, YELLOW, ORANGE]), title="표시"),
         tooltip=["shot", "kind"]).properties(height=120)
     st.altair_chart(alt.vconcat(sc, pt, lanes).resolve_scale(x="shared"), use_container_width=True)
-    st.markdown("**월드 모델 시험장 결과 (제품당 가상 150일)**")
+    st.markdown("**월드 모델 시험장 결과 — 최종 구성 (월드 모델 v10 + 벤트 v2 + history matching v5, 제품당 가상 150일)**")
     c1, c2 = st.columns(2)
-    c1.dataframe(pd.read_csv(DATA / "wm_models.csv").round(2), hide_index=True, use_container_width=True)
-    c2.dataframe(pd.read_csv(DATA / "wm_gain.csv").round(2), hide_index=True, use_container_width=True)
-    st.dataframe(pd.read_csv(DATA / "wm_arl.csv").round(1), hide_index=True, use_container_width=True)
+    c1.dataframe(pd.read_csv(DATA / "wm_v5_models.csv").round(2), hide_index=True, use_container_width=True)
+    c2.dataframe(pd.read_csv(DATA / "wm_v5_gain.csv").round(2), hide_index=True, use_container_width=True)
+    st.dataframe(pd.read_csv(DATA / "wm_v5_arl.csv").round(1), hide_index=True, use_container_width=True)
     st.markdown("**ABC 가중 앙상블(습도 효과를 실측 쪽으로)로 다시 돌린 정책 결과**")
     st.dataframe(pd.read_csv(DATA / "wm_abc_gain.csv").round(2), hide_index=True, use_container_width=True)
     st.markdown("**벤트 v2(며칠 누적 + 정비 초기화)로 다시 돌린 정책 결과** — 센서 정책(P4) 이득이 +40%p에서 +5~10%p로 감소, 운영 규칙(P3)은 유지")
@@ -224,7 +233,7 @@ def run_twin(prod, model, n_days, seed, rh_z, order_x, vent_x, speed_off, temp_o
     pr = load_profile(DATA / f"profile_{prod}.npz")
     base = T.Params()
     ens = load_ensemble() if use_ens else None
-    d_ = load_detector(model, prod)
+    d_ = load_detector(model if model in LIVE else "ae", prod)
     rng = np.random.default_rng(seed)
     rows, first = [], None
     for k in range(n_days):
@@ -273,6 +282,8 @@ with tab_lab:
     use_ens = st.toggle("history matching 앙상블 사용 (하루마다 실측과 맞는 파라미터 세트 중 하나를 뽑음)", True,
                         help="문헌 기반 사전 범위 400세트 중 실측 요약통계(로트 불량률·가스 비중·초기 불량 비중·가스-미성형 동반·교체 후 집중·습도 RR)와 "
                              "맞는 세트만 사용. 슬라이더 배율은 그 세트 값에 곱해집니다. 끄면 기준 파라미터 하나로 실행")
+    if model not in LIVE:
+        st.info("최종 AE는 torch가 필요해 이 탭(즉석 실행)에서는 AE 재구현으로 대신합니다. 최종 AE 결과는 '학습형 월드 모델' 탭의 시험장 결과를 보세요.")
     df, first, tthr = run_twin(prod, model, n_days, int(tseed), rh_z, order_x, vent_x, speed_off, temp_off, a_x, use_ens)
 
     g = df.groupby("policy", sort=False).sum(numeric_only=True)
@@ -344,9 +355,10 @@ with tab_res:
     e2 = pd.read_csv(DATA / "e2_inject.csv")
     st.altair_chart(alt.Chart(e2).mark_line(point=alt.OverlayMarkDef(size=60, filled=True), strokeWidth=2).encode(
         x=alt.X("scale:O", title="주입 크기"), y=alt.Y("within2:Q", title="2샷 안 검출", axis=alt.Axis(format="%")),
-        color=alt.Color("model:N", scale=alt.Scale(domain=list(MODEL_KO), range=[BLUE, ORANGE, AQUA]), title="모델"),
+        color=alt.Color("model:N", scale=alt.Scale(domain=list(MODEL_KO), range=MODEL_COLOR), title="모델"),
         column=alt.Column("product:N", title=None)).properties(width=300, height=200))
-    st.caption("주입 패턴이 사출속도 위주라 사출속도 규칙에 유리한 시험입니다. 감도는 실제 Recall이 아닙니다.")
+    st.caption("모든 모델의 학습 구간 밖 세션만 사용(RG3는 3세션). 주입 패턴이 사출속도 위주라 사출속도 규칙에 유리한 시험입니다. 감도는 실제 Recall이 아닙니다. "
+               "최종 AE RG3는 첫 라벨 전 학습 버전이라 10월 공정이 학습 분포 밖(재구성 오차 ~80배)이어서 주입이 비율에 드러나지 않습니다.")
     st.subheader("4. 실험 환경 파라미터 보정 (history matching)")
     st.caption("문헌 기반 사전 범위에서 400세트 → 실측 요약통계 6개와 비타당도 < 3인 세트만 남김 (Vernon et al. 2010, Kennedy & O'Hagan 2001). "
                "개별 파라미터는 거의 좁혀지지 않고(사전 범위의 80~92%) 조합이 제약됨 → 결론은 앙상블 전체로 냄")
@@ -367,7 +379,7 @@ with tab_res:
     st.dataframe(pd.read_csv(DATA / "lab_policy_gain.csv").round(1), hide_index=True, use_container_width=True)
     st.markdown("**조건 실험: 하나씩 바꿨을 때 불량률(1,000샷당)과 P2 정책 검출 (선택한 모델)**")
     lc = pd.read_csv(DATA / "lab_conditions.csv")
-    st.dataframe(lc[lc["model"] == model].drop(columns="model").round(2), hide_index=True, use_container_width=True)
+    st.dataframe(lc[lc["model"] == (model if model in LIVE else "ae")].drop(columns="model").round(2), hide_index=True, use_container_width=True)
     st.markdown("**가정 민감도: 근거가 약한 가정을 문헌 범위로 바꿔도 결론(C1 숨은 불량 미검출, C2 운영 규칙 > 무작위, C3 센서 > 무작위)이 유지되나**")
     st.dataframe(pd.read_csv(DATA / "lab_robust.csv").round(1), hide_index=True, use_container_width=True)
 
@@ -392,15 +404,7 @@ with tab_about:
 | ⑥ 피드백 | 검사 결과·불량 유형 | 실험 환경 가정 갱신, 모델 재학습 | 규칙·모델 갱신 |
 | ⑦ 추가 센서 | 캐비티 압력, 벤트 가스, 건조기 이슬점 | 숨은 불량(가스·벤트 미성형) 관측 | 실험 환경에서 효과를 먼저 확인 |
 
-### 최종 모델 연결 방법
-```python
-# bench/detectors.py
-class FinalModel(Detector):
-    name = "final"
-    def _fit_scorer(self, Z):            # Z = 학습 기간 정상 샷 (표준화된 사이클 13변수)
-        m = ...fit(Z)
-        return lambda X: m.anomaly_score(X)   # 클수록 위험
-REGISTRY["final"] = FinalModel
-```
-그 다음 `python -m bench.run --models=final`, `python -m bench.lab --models=final`, `python -m app.export_data`.
+### 최종 모델 연결
+팀 최종 모델(`run_final.py`의 경보 모델, `src/autoencoder.ShotAE`)을 `bench/detectors.py`의 `FinalAE`(첫 라벨 전 학습, 실측 평가용)와
+`FinalAEDeploy`(배포 설정)로 감쌌습니다. 전체 재현: `bash run_simulator_final.sh`
 """)

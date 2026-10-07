@@ -57,6 +57,7 @@ class Detector:
         raise NotImplementedError
 
     def fit(self, train: pd.DataFrame):
+        self.span = (train["ts"].min(), train["ts"].max())
         n = int(len(train) * (1 - VAL_FRAC))
         self.sc = StandardScaler().fit(train[self.cols].iloc[:n].to_numpy(float))
         self.raw = self._fit_scorer(self.sc.transform(train[self.cols].iloc[:n].to_numpy(float)))
@@ -95,6 +96,7 @@ class SpeedRule(Detector):
 
     def fit(self, train):
         self.res = 0.1
+        self.span = (train["ts"].min(), train["ts"].max())
         v = self.score(train[FEATS].iloc[int(len(train) * (1 - VAL_FRAC)):], sessions_of(train["ts"].iloc[int(len(train) * (1 - VAL_FRAC)):]))
         self.thr = float(np.nanquantile(v, Q))
         return self
@@ -108,9 +110,61 @@ class SpeedRule(Detector):
         return ((s - med).abs() / np.maximum(mad.fillna(self.res), self.res)).to_numpy()
 
 
-REGISTRY = {"ae": AE, "iforest": IForest, "speed_rule": SpeedRule}
-# 최종 모델 연결 예: REGISTRY["final"] = FinalModel  (Detector 계약을 지키는 클래스)
+class FinalAE(Detector):
+    """팀 최종 모델(develop run_final.py)의 경보 모델: src.autoencoder.ShotAE (5개 seed 평균 재구성 오차) + 같은 세션 기준 비율.
+    설정은 run_final.ALARM_CONFIG와 같음 — CN7 prev_cycle13·직전 30일, RG3 all24·이전 전체. 경보선 = holdout 비율의 99.5% 분위.
+    학습 시점: 시험 틀의 다른 모델과 같게 '제품의 첫 라벨 이전'(배포 모델은 제공 기간 끝까지 학습하지만, 그러면 RG3는 학습 밖 세션이 거의 없음).
+    비율: src.autoencoder.adaptive_ratio와 같음 — 현재보다 10샷 앞에서 끝나는 30샷 raw 중앙값 대비, 기준 10샷 미만이면 NaN.
+    학습 결과는 outputs/bench/final_ae_<제품>.pt에 캐시."""
+    name = "final_ae"
+    CONFIG = {"CN7": ("prev_cycle13", 30), "RG3": ("all24", None)}
+    prod = None
+    deploy = False
+
+    def fit(self, train):
+        import torch  # noqa: F401
+        from run_autoencoder import INPUTS
+        from src.autoencoder import ShotAE, reference_shots, adaptive_ratio as ar
+        from src.features import production_stream, recording_resolution
+        cache = OUT_DIR / "bench" / f"{self.name}_{self.prod}.pt"
+        if self.deploy:                                                 # run_final.py와 같은 흐름·학습 끝 시점
+            from run_final import gated_stream
+            stream = gated_stream()[0]
+            first = stream.loc[stream["src"] != "external", "ts"].max() + pd.Timedelta(seconds=1)
+            stream = stream[stream["src"] != "external"]
+        else:
+            stream = production_stream()
+            first = pd.read_parquet(OUT_DIR / "data" / "labeled_shots.parquet").query("product == @self.prod")["ts"].min()
+        cols_key, days = self.CONFIG[self.prod]
+        ref = reference_shots(stream, self.prod, first, days)
+        self.span = (ref["ts"].min(), ref["ts"].max())                  # 학습 구간 (bench.run E2가 공통 학습 밖 세션을 고를 때 사용)
+        if cache.exists():
+            self.m = ShotAE.load(cache); self.thr = float(self.m.extra["thr_ratio"]); return self
+        self.m = ShotAE(ref, INPUTS[cols_key], recording_resolution(ref, INPUTS[cols_key]))
+        ps = stream[stream["product"] == self.prod]
+        ratio = ar(ps, self.m(ps))
+        self.thr = float(np.nanquantile(ratio.loc[self.m.holdout.index].to_numpy(), 0.995))
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        self.m.save(cache, thr_ratio=self.thr)
+        return self
+
+    def score(self, X, session):
+        raw = pd.Series(self.m(X[FEATS] if set(FEATS) <= set(X.columns) else X))
+        base = raw.groupby(np.asarray(session)).transform(lambda x: x.shift(10).rolling(30, min_periods=10).median())
+        return (raw / base).to_numpy()
+
+
+class FinalAEDeploy(FinalAE):
+    """배포 그대로의 최종 AE (run_final.py: 제공 기간 끝까지 학습). 라벨 기간이 학습에 들어가므로 실측 E1·E2에는 쓰지 않고 시험장(합성 하루)에서만 사용."""
+    name = "final_deploy"
+    deploy = True
+
+
+REGISTRY = {"ae": AE, "iforest": IForest, "speed_rule": SpeedRule, "final_ae": FinalAE, "final_deploy": FinalAEDeploy}
+# 다른 최종 모델 연결 예: REGISTRY["final"] = FinalModel  (Detector 계약을 지키는 클래스)
 
 
 def load(name: str, prod: str) -> Detector:
-    return REGISTRY[name]().fit(train_window(prod))
+    d = REGISTRY[name]()
+    d.prod = prod
+    return d.fit(train_window(prod))

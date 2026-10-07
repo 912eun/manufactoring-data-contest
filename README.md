@@ -74,7 +74,8 @@ python build_merged.py     # (선택) 병합데이터셋: 대회 파일 + 원본
 │   ├── 07_practical_pipeline.md   한계 정리, 불량 유형(A 급변 / B 에피소드), 실무 파이프라인 제안
 │   ├── 08_provided_data_results.md  제공 데이터 기준 평가 결과 (forward_all, 추가 실험 포함)
 │   ├── 09_world_model_and_factors.md  학습형 월드 모델과 공정값 밖 요소 검정
-│   ├── 10_simulator_pipeline.md   실험 환경(가상 사출기)·모델 시험 틀·경보 운영·현장 파이프라인·선행 연구
+│   ├── 10_simulator_pipeline.md   실험 환경(시뮬레이터) 최종 구성·최종 모델 적용 결과·현장 파이프라인 (재현: run_simulator_final.sh)
+│   ├── 10a_simulator_history.md   [부록] 시뮬레이터 작업 경위·선행 연구·검증 체크리스트
 │   ├── 08_autoencoder.md          오토인코더 설계·선택 규칙·결과·한계, 확장 방법
 │   ├── 08_autoencoder.md          오토인코더 설계·선택 규칙·결과·한계, 확장 방법, 최종 모델(run_final)
 │   ├── 09_rg3_detection_limits.md RG3 불량을 공정 데이터로 선별할 수 없는 근거와 운영 제안

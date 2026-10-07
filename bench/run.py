@@ -8,7 +8,7 @@
              세션 = 30분 넘게 끊기면 새 세션. 샷 흐름 = 비라벨 + 제공 라벨 + 외삽 (같은 샷은 라벨 쪽 우선)
   E1 오경보: 실제 양품 샷 경고율과 불량 유형별 경고 수. 구간 = 보간(제공 기간 라벨) / 외삽(10/27~11/06)을 따로
              (외삽 결과로 모델·임계를 고르지 않는다. 보고만)
-  E2 감도  : 학습 기간(30일) 밖의 60샷 이상 세션. 라벨 불량 ±10샷은 주입 위치에서 제외. 세션 21번째 샷 이후 무작위 위치에
+  E2 감도  : 모든 비교 모델의 학습 구간 밖 60샷 이상 세션 (2026-10-07 수정, 이전: 30일 창 밖. 이전 결과 outputs/bench/pre_final/). 라벨 불량 ±10샷은 주입 위치에서 제외. 세션 21번째 샷 이후 무작위 위치에
              10/16 CN7 미성형 실측 변화(twin.sim.A_SHIFT, 원값)를 ×0.25/0.5/1/2 크기, 1~3샷 길이로 넣음. 세션마다 10회
              보고: 주입 시작부터 0/2/5샷 안 경고 비율 + 같은 세션 주입 없는 경고율. '감도'이지 실제 Recall이 아님
              가스(B형)는 공정값 흔적이 없어(04~09 문서) 주입할 패턴이 없음 → E1의 가스 샷 경고율로만 보고
@@ -78,10 +78,11 @@ def inject(s, models):
     rng = np.random.default_rng(SEED)
     rows, base = [], []
     for prod, g in s.groupby("product"):
-        tw = det.train_window(prod)
-        lo, hi = tw["ts"].min(), tw["ts"].max()
-        g = g[(g["ts"] < lo) | (g["ts"] > hi)].reset_index(drop=True)
         dets = {n: det.load(n, prod) for n in models}
+        inside = np.zeros(len(g), bool)                                 # 모든 모델의 학습 구간 밖 세션만 (2026-10-07 수정: final_ae RG3는
+        for d in dets.values():                                         #  첫 라벨 이전 전체로 학습해 30일 창 밖 세션도 학습 데이터였음)
+            inside |= ((g["ts"] >= d.span[0]) & (g["ts"] <= d.span[1])).to_numpy()
+        g = g[~inside].reset_index(drop=True)
         bad = np.zeros(len(g), bool)
         for i in np.where(g["y"] == 1)[0]:
             bad[max(0, i - 10):i + 11] = True
@@ -115,7 +116,7 @@ def inject(s, models):
     b["base_warn_%"] = 100 * b["warn"] / b["shots"]
     out = out.merge(b["base_warn_%"].reset_index(), on=["product", "model"])
     out.to_csv(OUT / "e2_inject.csv", index=False)
-    print("[E2] 고장 주입 감도 (replay, 학습 30일 밖 세션; ×1 = 10/16 실제 사건 크기)"); print(out.round(3).to_string(index=False))
+    print("[E2] 고장 주입 감도 (replay, 모든 모델의 학습 구간 밖 세션; ×1 = 10/16 실제 사건 크기)"); print(out.round(3).to_string(index=False))
 
 
 def main():

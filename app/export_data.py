@@ -23,9 +23,10 @@ D = Path(__file__).parent / "data"
 TABLES = ("sim_gate.csv", "twin_gate.csv", "e1_falsealarm.csv", "e1_by_reason.csv", "e2_inject.csv",
           "lab_models.csv", "lab_policies.csv", "lab_policy_gain.csv", "lab_conditions.csv", "lab_robust.csv",
           "ens_models.csv", "ens_gain.csv", "ens_intensity.csv", "ens_arl.csv",
-          "wm_models.csv", "wm_gain.csv", "wm_arl.csv", "wm_gate_summary.csv", "wm_days.csv.gz", "zenodo_effects.csv",
+          "wm_models.csv", "wm_gain.csv", "wm_arl.csv", "wm_v5_models.csv", "wm_v5_gain.csv", "wm_v5_arl.csv", "wm_gate_summary.csv", "wm_days.csv.gz", "zenodo_effects.csv",
           "wm_abc_gain.csv", "morris.csv",
-          "sensor_value.csv", "sensor_lot.csv", "trace_validation_v2.csv", "wm_v2_gain.csv")
+          "sensor_value.csv", "sensor_lot.csv", "trace_validation_v2.csv", "wm_v2_gain.csv",
+          "trace_validation_v5.csv", "lot_dispersion.csv")
 
 
 def timeline() -> pd.DataFrame:
@@ -52,6 +53,17 @@ def main():
         shutil.copy(OUT_DIR / "twin" / f"profile_{p}.npz", D / f"profile_{p}.npz")
     for f in ("hm_accepted.csv", "hm_summary.csv"):
         shutil.copy(OUT_DIR / "twin" / f, D / f)
+    fs, ft = [], []                                                   # 최종 AE 점수 (torch 없이 대시보드에서 보기 위해 미리 계산)
+    for p, g in tl.groupby("product"):
+        g = g.reset_index(drop=True)
+        r = g[["product", "ts"]].copy()
+        for n in ("final_deploy", "final_ae"):
+            d = det.load(n, p)
+            r[f"score_{n}"] = np.concatenate([d.score(b[FEATS], np.zeros(len(b), int)) for _, b in g.groupby("session", sort=False)])
+            ft.append({"product": p, "model": n, "thr": d.thr})
+        fs.append(r)
+    pd.concat(fs).to_csv(D / "final_scores.csv.gz", index=False)
+    pd.DataFrame(ft).to_csv(D / "final_thr.csv", index=False)
     for f in TABLES:
         shutil.copy(OUT_DIR / "bench" / f, D / f)
     for f in sorted(D.iterdir()):
