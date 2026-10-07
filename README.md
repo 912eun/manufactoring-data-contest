@@ -13,6 +13,7 @@ python run_eval.py --drop-rpm   # (보조) Average_Screw_RPM 제외 23개 입력
 python run_eval.py --models lightgbm,iforest,lgbm_iforest   # 실험 모델만 골라 평가 + 판정 분할 표 → outputs/eval_variants/
 python run_autoencoder.py  # 샷 단위 오토인코더(PyTorch): 보간으로 설정 선택 + 외삽 확인 → outputs/autoencoder/ (8코어 약 15분)
 python run_final.py        # 최종 모델: 입력 검문 + 불량률 대응표 + AE 학습·저장 + 외삽 기간 예측 파일 → outputs/final/ (약 10분)
+bash run_simulator_final.sh  # 실험 환경(시뮬레이터) 최종 구성: 외부 요인 검정, 월드 모델, 불량 메커니즘, 최종 AE 적용, 가상 데이터 학습 모델 (docs/10)
 python run_shap.py         # (해석) 최종 순위 모델 SHAP → outputs/shap/
 python build_merged.py     # (선택) 병합데이터셋: 대회 파일 + 원본 메타 열, 외삽셋 → outputs/merged/
 ```
@@ -48,6 +49,13 @@ python build_merged.py     # (선택) 병합데이터셋: 대회 파일 + 원본
 │   ├── features.py        상대 특징 rolling_rz (팀원 _rz 수정본, 기본 입력에는 미포함), 생산 흐름 production_stream
 │   ├── autoencoder.py     샷 단위 오토인코더(PyTorch), 과거 기준 샷, 적응형 비율, 공정 경보
 │   └── metrics.py         평가 지표: Recall@k(동점 기대값), Wilson CI, 사건 Recall, Lift, AP/AUROC, 원형 순열 p, 불량률 보정 Precision
+├── world/                 공정 월드 모델 (같은 공장 13대로 학습, v10 최종), 외부 요인 검정 (factors, factors2, pipeline_sim)
+├── twin/                  불량 메커니즘 시뮬레이터 (sim), 사전 범위 (priors), 제품 프로필, 검사 정책 실행 (policy)
+├── bench/                 시험 틀: 탐지 모델 플러그인 (detectors, 최종 AE 포함), history matching, 시험장 (wm_lab, wm_recall),
+│                          가상 라벨 데이터 (sim_dataset), 가상 데이터 학습 모델 (sim_model), 센서 민감도, Morris
+├── analysis/              로트 불량률 분포, 운영 기록 예측 검증, 캐비티 압력 센서 가치 (scatimdata)
+├── app/                   Streamlit 대시보드 (운영 실측 재생 · 시험장 · 결과), app/data만으로 실행
+├── run_simulator_final.sh 시뮬레이터 최종 재현 스크립트
 ├── docs/
 │   ├── 01_preprocessing.md        전처리 단계 P1~P13, "세팅"이란, 저장 파일, 운영 검문
 │   ├── 02_data_audit.md           측정 단위·기록 형식 감사 (RPM ×10, 배압, 0값 행, 세팅 불일치)
@@ -57,6 +65,9 @@ python build_merged.py     # (선택) 병합데이터셋: 대회 파일 + 원본
 │   ├── 06_merged_dataset.md       병합데이터셋 파일·열 정의와 사용 시 주의점
 │   ├── 08_autoencoder.md          오토인코더 설계·선택 규칙·결과·한계, 확장 방법, 최종 모델(run_final)
 │   ├── 09_rg3_detection_limits.md RG3 불량을 공정 데이터로 선별할 수 없는 근거와 운영 제안
+│   ├── 09_world_model_and_factors.md 공정값 밖 요소 검정 (습도·생산지시 교체 등)과 초기 월드 모델
+│   ├── 10_simulator_pipeline.md   실험 환경(시뮬레이터) 최종 구성·최종 AE 적용·가상 데이터 학습 모델·센서 요구 조건·현장 파이프라인·보고서 문안
+│   ├── 10a_simulator_history.md   [부록] 시뮬레이터 구성까지의 시도·정정 기록, 선행 연구
 │   ├── guide/                     팀 합의 평가 설계 가이드와 평가지표 정의
 │   └── archive/                   이전 정리본과 이전 구성(라벨 5,230행)의 평가 결과
 └── outputs/               실행 시 생성 (data/, data/set_aside/, splits/, eval/, eval_no_rpm/, autoencoder/, final/, merged/)
