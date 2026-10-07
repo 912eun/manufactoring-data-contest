@@ -14,9 +14,15 @@ command -v caffeinate >/dev/null && RUN="caffeinate -i python"
 # 1. 공정 흐름 통합 + 월드 모델 v10 (다른 설비로 학습, 처음 보는 설비에서 반분 판정)
 if [ "${FULL:-0}" = 1 ] || [ ! -f outputs/world/v10/ckpt/iter_2000.pt ]; then
   $RUN -m world.data
+  $RUN -m world.factors build            # 기상·시각·운영 요소 (습도 z)
   $RUN -m world.v10 train
   $RUN -m world.v10 split                # 반분 선택·판정 → outputs/world/v10/split_select.csv
 fi
+# 1-1. 공정값 밖 요소 검정 (docs/09_world_model_and_factors.md): 생산지시 교체 후 급변 집중, 다른 제품 로트의 습도 상대위험
+[ -f outputs/world/model.pt ] || $RUN -m world.model train   # 급변 임계 계산용 기본 월드 모델 (factors2가 사용)
+$RUN -m world.factors2                   # 생산지시 교체·체류·설정 변경·공장 공통·휴일
+$RUN -m world.pipeline_sim risk          # 로트 Poisson 회귀: 습도 1SD당 불량 RR (1.30, 95% 1.06~1.63)
+
 $RUN -m world.jumps2 dev                 # 고정 판정 표본 현실성 (outputs/world/jumps/)
 
 # 2. 불량 메커니즘: 제품 프로필 + history matching v5 (벤트 v2, 로트 성향, 공통 원인)

@@ -1,6 +1,5 @@
 """대시보드 데이터 내보내기 (앱은 torch·원본 데이터 없이 돈다). python -m app.export_data
-먼저: python -m bench.sim gate, python -m twin.profile, python -m bench.twin_gate, python -m bench.run, python -m bench.history_match,
-      python -m bench.lab, python -m bench.lab_robust, python -m bench.lab_ensemble
+먼저: bash run_simulator_final.sh 의 앞 단계 (없는 결과 표는 건너뛰고 app/data에 이미 있는 사본을 유지)
 
 app/data/ 에 쓰는 것
   timeline.csv.gz      : 운영(실측) 흐름. CN7·RG3 정제 샷 전체: 시각·세션·생산지시·습도 z·24변수·라벨·불량 유형·구간
@@ -43,9 +42,7 @@ def timeline() -> pd.DataFrame:
 
 
 def main():
-    D.mkdir(exist_ok=True)
-    for f in D.glob("*"):
-        f.unlink()
+    D.mkdir(exist_ok=True)                                            # 기존 사본을 지우지 않음: 최종 재현 스크립트가 만들지 않는 이전 실험 표는 그대로 둠
     tl = timeline()
     tl[["product", "ts", "session", "lot", "rh", "y", "reason", "period"] + FEATS].to_csv(D / "timeline.csv.gz", index=False)
     for p in ("CN7", "RG3"):
@@ -65,7 +62,11 @@ def main():
     pd.concat(fs).to_csv(D / "final_scores.csv.gz", index=False)
     pd.DataFrame(ft).to_csv(D / "final_thr.csv", index=False)
     for f in TABLES:
-        shutil.copy(OUT_DIR / "bench" / f, D / f)
+        src = OUT_DIR / "bench" / f
+        if src.exists():
+            shutil.copy(src, D / f)
+        else:
+            print(f"건너뜀 (결과 없음, 기존 사본 유지): {f}")
     for f in sorted(D.iterdir()):
         print(f"{f.name:28s} {f.stat().st_size / 1024:8.0f} KB")
 
