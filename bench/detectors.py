@@ -160,7 +160,60 @@ class FinalAEDeploy(FinalAE):
     deploy = True
 
 
-REGISTRY = {"ae": AE, "iforest": IForest, "speed_rule": SpeedRule, "final_ae": FinalAE, "final_deploy": FinalAEDeploy}
+class FinalAESim(FinalAE):
+    """비교 실험 (2026-10-07, 결과 보기 전 고정): 최종 AE와 같은 구조·입력 열·경보선 규칙이되 **시뮬레이터 정상 샷으로 학습**.
+    학습 데이터: 시험장 최종 구성(bench.wm_lab --v5와 같은 앙상블·벤트 이어 가기)으로 만든 가상 20일, 시드 SEED+500 (시험 하루들의 시드 SEED, SEED+1과 겹치지 않음).
+      불량 샷, 건조 이상 구간, 설비 급변 사건 샷, 세션 첫 20샷(팀 AE와 같은 예열 제외)을 뺀 샷만. 시간순 70/10/20 분할은 ShotAE와 같음.
+    목적: 시뮬레이터 정상값과 실측의 차이(도메인 차이)가 시험장 결론에 영향을 주는지 확인. 실측 E1·E2에는 쓰지 않음."""
+    name = "final_sim"
+    DAYS, SEED_OFF = 20, 500
+
+    def fit(self, train):
+        import torch  # noqa: F401
+        from run_autoencoder import INPUTS
+        from src.autoencoder import ShotAE
+        from src.config import SEED
+        from src.features import recording_resolution
+        from twin.policy import run_day
+        cache = OUT_DIR / "bench" / f"{self.name}_{self.prod}.pt"
+        self.span = (pd.Timestamp("1900-01-01"), pd.Timestamp("1900-01-02"))   # 실측 학습 구간 없음
+        if cache.exists():
+            self.m = ShotAE.load(cache); self.thr = float(self.m.extra["thr_ratio"]); return self
+        from bench.sim import ours, z_stats
+        from bench.wm_lab import contexts, make_day, world
+        from twin.priors import PRIORS
+        v9, model = world()
+        stats = z_stats(ours())
+        H = pd.read_csv(OUT_DIR / "twin" / "v5" / "hm_accepted.csv")
+        extra = [c for c in ("pm_interval", "lot_sd", "ep_len_max", "ep_len_min", "moist_len", "k_share") if c in H.columns]
+        ens = H[["set"] + list(PRIORS) + extra].to_dict("records")
+        ctxs = contexts(self.prod)
+        rng = np.random.default_rng(SEED + self.SEED_OFF + (0 if self.prod == "CN7" else 1))
+        parts, V = [], None
+        for k in range(self.DAYS):
+            th = ens[rng.integers(len(ens))]
+            if k % 10 == 0 or V is None:
+                th_run = th; V, since = rng.uniform(0, th["vent_rate"] * th["pm_interval"]), rng.uniform(0, th["pm_interval"])
+            th = th_run
+            if since >= th["pm_interval"]:
+                V, since = 0.0, 0
+            d = make_day(self.prod, th, rng, v9, model, ctxs, stats, V)
+            V += th["vent_rate"] * len(d.X); since += len(d.X)
+            bad = run_day(d, {})["_defect"].any(1)
+            df = pd.DataFrame(d.X, columns=FEATS).assign(session=k * 10000 + d.session, keep=~bad & ~d.moist & ~d.a_event & (d.pos >= 20))
+            parts.append(df)
+        allx = pd.concat(parts, ignore_index=True)
+        ref = allx[allx["keep"]]
+        cols_key, _ = self.CONFIG[self.prod]
+        self.m = ShotAE(ref, INPUTS[cols_key], recording_resolution(ref, INPUTS[cols_key]))
+        ratio = pd.Series(self.score(allx, allx["session"].to_numpy()), index=allx.index)
+        self.thr = float(np.nanquantile(ratio.loc[self.m.holdout.index].to_numpy(), 0.995))
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        self.m.save(cache, thr_ratio=self.thr)
+        return self
+
+
+REGISTRY = {"ae": AE, "iforest": IForest, "speed_rule": SpeedRule, "final_ae": FinalAE, "final_deploy": FinalAEDeploy, "final_sim": FinalAESim}
 # 다른 최종 모델 연결 예: REGISTRY["final"] = FinalModel  (Detector 계약을 지키는 클래스)
 
 

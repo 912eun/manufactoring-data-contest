@@ -35,6 +35,7 @@ def run_day(d: Day, pol: dict, rng=None) -> dict:
     ep_left = 0
     moist = d.moist.copy()
     defect = np.zeros((n, 5), bool)
+    sens = np.zeros((n, 3))
     inspected = np.zeros(n, bool)
     forward_until = -1
     found_b = []                     # 확인된 B형 불량 시각
@@ -51,6 +52,7 @@ def run_day(d: Day, pol: dict, rng=None) -> dict:
         if ep_left == 0 and d.u[t, 5] < episode_start_prob(p, V):
             ep_left = int(d.ep_len[t])
         defect[t] = d.u[t, :5] < defect_probs(d, t, V, moist[t], ep_left)
+        sens[t] = sensors(d, t, V, moist[t], ep_left)          # 추가 센서 관측값 기록 (난수 소비 없음, 결과 불변)
         if defect[t, list(B_TYPES)].any() and first_b_defect is None:
             first_b_defect = t
         hit = False
@@ -98,5 +100,5 @@ def run_day(d: Day, pol: dict, rng=None) -> dict:
     for k, name in enumerate(DEFECT_TYPES):
         out[f"n_{name}"] = int(defect[:, k].sum())
         out[f"found_{name}"] = int((defect[:, k] & inspected).sum())
-    out["_defect"], out["_inspected"] = defect, inspected
+    out["_defect"], out["_inspected"], out["_sensors"] = defect, inspected, sens
     return out
