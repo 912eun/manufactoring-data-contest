@@ -10,6 +10,7 @@ python run_preprocess.py   # 전처리 → outputs/data/
 python run_splits.py       # 평가 분할 3종 → outputs/splits/
 python run_eval.py         # 모델 7종 보간 평가 + 외삽 확인 → outputs/eval/ (약 1분)
 python run_eval.py --drop-rpm   # (보조) Average_Screw_RPM 제외 23개 입력으로 같은 평가 → outputs/eval_no_rpm/
+python run_eval.py --models lightgbm,iforest,lgbm_iforest   # 실험 모델만 골라 평가 + 판정 분할 표 → outputs/eval_variants/
 python run_autoencoder.py  # 샷 단위 오토인코더(PyTorch): 보간으로 설정 선택 + 외삽 확인 → outputs/autoencoder/ (8코어 약 15분)
 python run_final.py        # 최종 모델: 입력 검문 + 불량률 대응표 + AE 학습·저장 + 외삽 기간 예측 파일 → outputs/final/ (약 10분)
 python run_shap.py         # (해석) 최종 순위 모델 SHAP → outputs/shap/

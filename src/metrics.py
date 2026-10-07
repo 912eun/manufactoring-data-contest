@@ -110,6 +110,21 @@ def summarize(fold_df: pd.DataFrame, preds: pd.DataFrame, seed: int = 42, budget
     return pd.DataFrame(rows)
 
 
+# 판정 분할 (결과 보기 전 고정). CN7은 불량이 첫 블록에만 있어 forward로는 평가 불량이 없다.
+JUDGE_SPLIT = {"CN7": "block_out", "RG3": "forward"}
+
+
+def judge(summary: pd.DataFrame, alpha: float = 0.05) -> pd.DataFrame:
+    """summarize 결과에서 판정 분할 행만 골라 Recall@10% 순열 p < alpha로 판정한다.
+    평가 불량이 0이면(지도학습이 학습 불량 0건으로 건너뛴 경우 포함) 판정보류. found는 동점 기대값이라 소수일 수 있다."""
+    j = summary[[JUDGE_SPLIT.get(p) == s for p, s in zip(summary["product"], summary["split"])]].copy()
+    j["found@10%"] = j["recall@10%"].fillna(0) * j["bad_shots"]
+    j["판정"] = np.where(j["bad_shots"] == 0, "판정보류",
+                        np.where(j["perm_p@10%"] < alpha, "신호 있음", "신호 없음"))
+    return j[["product", "split", "model", "found@10%", "bad_shots", "events", "recall@10%", "recall@10%_CI",
+              "perm_p@10%", "판정"]].reset_index(drop=True)
+
+
 def adjusted_precision(recall: float, fpr: float, prevalence: float) -> float:
     """불량률 보정 Precision (EVALUATION_METRICS §3 ④): TPR·π / (TPR·π + FPR·(1−π)).
 
