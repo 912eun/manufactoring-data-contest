@@ -189,5 +189,39 @@ def main():
     print("[E4 ARL0]"); print(A.round(1).to_string())
 
 
-if __name__ == "__main__":
+if __name__ == "__main__" and "--export" not in sys.argv:
     main()
+
+
+def export_days(n=3):
+    """대시보드용: 제품마다 월드 모델 시험장 가상 하루 n개 (공정값 일부, 숨은 상태, 불량, 모델 경고)."""
+    from bench.sim import ours, z_stats
+    v9, model = world()
+    stats = z_stats(ours())
+    ens = pd.read_csv(OUT_DIR / "twin" / "hm_accepted.csv")[["set"] + list(PRIORS)].to_dict("records")
+    rows = []
+    for prod in ("CN7", "RG3"):
+        dets = {n_: det.load(n_, prod) for n_ in det.REGISTRY}
+        ctxs = contexts(prod)
+        rng = np.random.default_rng(SEED + 99)
+        for k in range(n):
+            d = make_day(prod, ens[rng.integers(len(ens))], rng, v9, model, ctxs, stats)
+            Xdf = pd.DataFrame(d.X, columns=FEATS)
+            truth = run_day(d, {})["_defect"]
+            typ = np.array([""] * len(d.X), dtype=object)
+            for j, t in enumerate(TYPES):
+                typ[truth[:, j] & (typ == "")] = TYPE_KO[t]
+            r = pd.DataFrame({"product": prod, "day": k, "shot": np.arange(len(d.X)), "session": d.session,
+                              "Max_Injection_Speed": Xdf["Max_Injection_Speed"], "Plasticizing_Time": Xdf["Plasticizing_Time"],
+                              "Max_Injection_Pressure": Xdf["Max_Injection_Pressure"], "defect": typ, "moist": d.moist, "order": d.order,
+                              "vent": d.v0 + d.p.vent_rate * np.arange(len(d.X))})
+            for n_, mdl in dets.items():
+                r[f"score_{n_}"] = np.nan_to_num(mdl.score(Xdf, d.session), nan=0.0)
+                r[f"thr_{n_}"] = mdl.thr
+            rows.append(r)
+    pd.concat(rows).to_csv(OUT / "wm_days.csv.gz", index=False)
+    print("저장:", OUT / "wm_days.csv.gz")
+
+
+if __name__ == "__main__" and "--export" in sys.argv:
+    export_days()

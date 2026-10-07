@@ -71,7 +71,7 @@ with st.sidebar:
     st.caption("최종 모델이 정해지면 bench/detectors.py의 REGISTRY에 추가하면 모든 화면에 나타납니다.")
 
 st.title("사출 공정 경보 운영 · 실험 환경")
-tab_ops, tab_lab, tab_res, tab_about = st.tabs(["운영 (실측)", "실험 환경 (가상 사출기)", "검증·실험 결과", "파이프라인 · 모델 연결"])
+tab_ops, tab_wm, tab_lab, tab_res, tab_about = st.tabs(["운영 (실측)", "실험 환경: 학습형 월드 모델", "실험 환경: 메커니즘 시뮬레이터", "검증·실험 결과", "파이프라인 · 모델 연결"])
 
 # ---------------------------------------------------------------- 운영 (실측)
 with tab_ops:
@@ -154,6 +154,41 @@ with tab_ops:
             time.sleep(step / speed)
     draw(len(g))
     st.caption("파란 선 = 탐지 점수, 점선 = 임계(학습 30일 안에서만 결정), 주황 점 = 경고. 검사 = 경고 샷과 다음 2샷 + 교체 후 N샷 + 습도 가중 무작위.")
+
+# ---------------------------------------------------------------- 실험 환경: 학습형 월드 모델
+with tab_wm:
+    st.caption("정상 공정 흐름은 **같은 공장 다른 사출기 데이터로 학습한 월드 모델(v10)**이 생성하고, 불량은 history matching으로 보정한 메커니즘과 "
+               "데이터 기반 신호(10/16 설비 급변, 재료·수분형 계량 시간 변화)로 얹습니다. 우리 두 제품 데이터는 세션 시작 문맥(32샷)으로만 씁니다.")
+    st.markdown("**월드 모델 현실성 판정** (생성/실측 비율 0.5~2, 구분 점수 < 0.2이면 통과)")
+    st.dataframe(pd.read_csv(DATA / "wm_gate_summary.csv").round(2), hide_index=True, use_container_width=True)
+    st.caption("같은 공장의 처음 보는 설비에서는 통과, 다른 회사 설비(scatimdata, KAMP #56)에서는 미통과 → 적용 범위 = 같은 공장 설비.")
+    wd = pd.read_csv(DATA / "wm_days.csv.gz")
+    wd = wd[wd["product"] == prod]
+    day = st.selectbox("가상 하루", sorted(wd["day"].unique()), format_func=lambda k: f"{k + 1}일차")
+    g = wd[wd["day"] == day]
+    thr_m = float(g[f"thr_{model}"].iloc[0])
+    x = alt.X("shot:Q", title="샷")
+    b = alt.Chart(g).encode(x=x)
+    sc = alt.layer(b.mark_line(color=BLUE, strokeWidth=1.5).encode(y=alt.Y(f"score_{model}:Q", title=f"탐지 점수 ({MODEL_KO.get(model, model)})", scale=alt.Scale(type="symlog"))),
+                   alt.Chart(pd.DataFrame({"thr": [thr_m]})).mark_rule(color=GRAY, strokeDash=[4, 4]).encode(y="thr:Q")).properties(height=150)
+    pt = b.mark_line(color=GRAY, strokeWidth=1.2).encode(y=alt.Y("Plasticizing_Time:Q", title="계량 시간", scale=alt.Scale(zero=False))).properties(height=100)
+    ev = pd.concat([g[g["defect"].fillna("") != ""].assign(lane="불량", kind=lambda d: d["defect"]),
+                    g[g["moist"]].assign(lane="수분 이상", kind="수분 이상"), g[g["order"]].assign(lane="생산지시 교체", kind="생산지시 교체"),
+                    g[g[f"score_{model}"] > thr_m].assign(lane="모델 경고", kind="경고")])
+    lanes = alt.Chart(ev).mark_tick(thickness=2).encode(
+        x=x, y=alt.Y("lane:N", title=None, sort=["불량", "모델 경고", "수분 이상", "생산지시 교체"]),
+        color=alt.Color("kind:N", scale=alt.Scale(domain=list(TYPE_COLOR) + ["수분 이상", "생산지시 교체", "경고"],
+                                                 range=list(TYPE_COLOR.values()) + [BLUE, YELLOW, ORANGE]), title="표시"),
+        tooltip=["shot", "kind"]).properties(height=120)
+    st.altair_chart(alt.vconcat(sc, pt, lanes).resolve_scale(x="shared"), use_container_width=True)
+    st.markdown("**월드 모델 시험장 결과 (제품당 가상 150일)**")
+    c1, c2 = st.columns(2)
+    c1.dataframe(pd.read_csv(DATA / "wm_models.csv").round(2), hide_index=True, use_container_width=True)
+    c2.dataframe(pd.read_csv(DATA / "wm_gain.csv").round(2), hide_index=True, use_container_width=True)
+    st.dataframe(pd.read_csv(DATA / "wm_arl.csv").round(1), hide_index=True, use_container_width=True)
+    st.markdown("**외부 데이터: 재료 변화가 공정값에 드러나는 정도** (Zenodo 17240390, West & Klute 2025; 기준 구간 SD 단위)")
+    ze = pd.read_csv(DATA / "zenodo_effects.csv")
+    st.dataframe(ze.groupby("fam").median(numeric_only=True).round(1), use_container_width=True)
 
 # ---------------------------------------------------------------- 실험 환경 (twin)
 POLICIES = {

@@ -20,6 +20,8 @@ python -m bench.history_match  # 가상 사출기 메커니즘 파라미터 hist
 python -m bench.lab        # 실험 환경: 모델 적용 · 검사 정책 · 불량 조건 (docs/10)
 python -m bench.lab_robust     # 실험 환경 결론의 가정 민감도
 python -m bench.lab_ensemble   # history matching 앙상블 위 실험: 모델 · 정책 · 고장 강도 · 런 길이(ARL)
+python -m world.v10 all     # 학습형 월드 모델 (다른 설비 학습·보류 설비 선택), python -m world.ood v10 (scatimdata 독립 판정)
+python -m bench.wm_lab --days=150   # 월드 모델 시험장: 탐지 모델·정책 실험 (--export: 대시보드용 가상 하루)
 python -m app.export_data  # 대시보드 데이터 → app/data/ , 실행: streamlit run app/streamlit_app.py
 python build_merged.py     # (선택) 병합데이터셋: 대회 파일 + 원본 메타 열, 외삽셋 → outputs/merged/
 ```
