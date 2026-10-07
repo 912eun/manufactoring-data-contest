@@ -99,6 +99,25 @@ class ShotAE:
         with torch.no_grad():
             return np.mean([((m(x) - x) ** 2).mean(1).numpy() for m in self.models], axis=0)
 
+    def save(self, path, **extra) -> None:
+        """가중치·입력 열·표준화 기준·경보선을 저장한다. extra는 함께 저장할 값(예: 적응형 경보선)."""
+        torch.save({"cols": self.cols, "mu": self.mu.to_dict(), "sd": self.sd.to_dict(), "threshold": self.threshold,
+                    "epochs": self.epochs, "state_dicts": [m.state_dict() for m in self.models], "extra": extra}, path)
+
+    @classmethod
+    def load(cls, path) -> "ShotAE":
+        """save()로 저장한 모델을 다시 만든다 (학습 없이 점수만 계산). 저장한 extra는 .extra에 있다."""
+        d = torch.load(path, weights_only=False)
+        self = cls.__new__(cls)
+        self.cols, self.threshold, self.epochs, self.extra = d["cols"], d["threshold"], d["epochs"], d["extra"]
+        self.mu, self.sd = pd.Series(d["mu"])[self.cols], pd.Series(d["sd"])[self.cols]
+        self.models = []
+        for sd in d["state_dicts"]:
+            m = _AE(len(self.cols))
+            m.load_state_dict(sd)
+            self.models.append(m.eval())
+        return self
+
 
 def adaptive_ratio(stream: pd.DataFrame, raw: np.ndarray) -> pd.Series:
     """생산 흐름(product·session·ts 순서) 위의 raw 점수를 같은 세션 최근 기준 대비 비율로 바꾼다."""
