@@ -237,3 +237,78 @@ VARIANTS = {
     "lgbm_iforest": (fit_lgbm_iforest, False),
     "iforest_all": (fit_iforest_all, False),
 }
+
+
+# ---------------------------------------------------------------- 모델 조합 (2026-10-07, 결과 보기 전 고정)
+"""조합 실험: IF · CatBoost · 팀 최종 AE(순위 설정 raw) · LSTM-AE를 단일·z평균 조합으로 비교한다.
+
+성분 (비지도 성분의 학습·점수는 src/seq_models.py 설명)
+  if   : fit_iforest (학습 fold 양품)                         변환 없음,  z 기준 = 학습 fold 양품
+  cat  : fit_catboost (학습 fold 전체, 지도)                   logit,      z 기준 = 학습 fold 전체
+  ae   : src.seq_models ae_final (t0 이전 생산 흐름 전체 기준)   log,        z 기준 = 학습 fold 양품
+  lstm : src.seq_models lstm_ae (같은 세션 직전 10샷 창)        log,        z 기준 = 학습 fold 양품
+조합 점수 = 성분 z의 단순 평균 (가중치 같음). 학습 fold 불량 0건이면 cat을 빼고 나머지 비지도 성분만 평균
+  (그래서 조합은 supervised=False로 등록. 대체 여부는 fold_metrics의 train_bad로 확인)
+
+후보 (9개 신규 + 기존 iforest·catboost = 11개)
+| 이름          | 성분              |
+|---------------|-------------------|
+| ae_final      | ae                |
+| lstm_ae       | lstm              |
+| c_if_cat      | if + cat          |
+| c_ae_if       | ae + if           |
+| c_ae_cat      | ae + cat          |
+| c_lstm_cat    | lstm + cat        |
+| c_ae_lstm     | ae + lstm         |
+| c_ae_if_cat   | ae + if + cat     |
+| c_all         | ae + lstm + if + cat |
+실행: python -m src.seq_models (캐시) → python run_eval.py --models iforest,catboost,ae_final,lstm_ae,c_if_cat,c_ae_if,c_ae_cat,c_lstm_cat,c_ae_lstm,c_ae_if_cat,c_all
+"""
+
+
+def _seq_component(col):
+    def fit(X, y, feats, t0=None, prod=None, **_):
+        from . import seq_models as S
+        prod = prod or X["product"].iloc[0]
+        t0 = t0 if t0 is not None else S.external_start(prod)   # run_external은 t0를 넘기지 않음 → 외삽 시작
+        return lambda Z: np.log(np.maximum(S.lookup(Z, prod, t0, col), 1e-9))
+    return fit
+
+
+def _component(name, X, y, feats, **kw):
+    """(점수 함수, z 기준 점수)를 돌려준다."""
+    y = np.asarray(y)
+    good = X[y == 0]
+    if name == "if":
+        f, good = _iforest(X, y, feats)
+        return f, f(good)
+    if name == "cat":
+        m = fit_catboost(X, y, feats)
+        f = lambda Z: _logit(m(Z))
+        return f, f(X)
+    f = _seq_component({"ae": "ae_final", "lstm": "lstm_ae"}[name])(X, y, feats, **kw)
+    return f, f(good)
+
+
+def make_combo(parts):
+    def fit(X, y, feats, **kw):
+        use = [p for p in parts if not (p == "cat" and np.sum(y) == 0)]
+        comps = []
+        for p in use:
+            f, ref = _component(p, X, y, feats, **kw)
+            comps.append((f, _zfit(ref)))
+        return lambda Z: np.mean([z(f(Z)) for f, z in comps], axis=0)
+    return fit
+
+
+VARIANTS.update({
+    "ae_final": (_seq_component("ae_final"), False),
+    "lstm_ae": (_seq_component("lstm_ae"), False),
+    "c_if_cat": (make_combo(["if", "cat"]), False),
+    "c_ae_if": (make_combo(["ae", "if"]), False),
+    "c_ae_cat": (make_combo(["ae", "cat"]), False),
+    "c_lstm_cat": (make_combo(["lstm", "cat"]), False),
+    "c_ae_lstm": (make_combo(["ae", "lstm"]), False),
+    "c_ae_if_cat": (make_combo(["ae", "if", "cat"]), False),
+    "c_all": (make_combo(["ae", "lstm", "if", "cat"]), False),
+})
