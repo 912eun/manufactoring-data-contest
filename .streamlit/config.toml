@@ -1,10 +1,10 @@
-# 대시보드 테마 (ISA-101 고성능 HMI: 회색 바탕, 색은 이상 상태에만)
+# 대시보드 테마 (ISA-101 고성능 HMI 원칙: 중립 바탕, 색은 이상 상태에만. 바탕은 밝은 청회색·흰 패널)
 [theme]
 base = "light"
 primaryColor = "#2C5D8F"
-backgroundColor = "#D7D7D3"
-secondaryBackgroundColor = "#E5E5E1"
-textColor = "#1E1F1C"
+backgroundColor = "#EEF2F6"
+secondaryBackgroundColor = "#FFFFFF"
+textColor = "#16202B"
 
 [client]
 toolbarMode = "minimal"

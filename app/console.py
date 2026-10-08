@@ -65,8 +65,8 @@ PRIORITY = {"모델 경보": 1, "기동·교체 후": 2, "습도 가중 표본":
 Z_WARN, Z_BAD = 3.0, 6.0
 
 # ISA-101 팔레트: 정상 = 회색 계열, 이상만 색
-C = {"bg": "#D7D7D3", "panel": "#E5E5E1", "panel2": "#EEEEEA", "line": "#A3A39E", "ink": "#1E1F1C", "ink2": "#565751", "ink3": "#7A7B75",
-     "eq": "#C4C4BF", "eq_s": "#6F706A", "warn": "#E3A21A", "warn_bg": "#F4DFA8", "bad": "#C8261B", "bad_bg": "#F2C1BC", "sel": "#2C5D8F"}
+C = {"bg": "#EEF2F6", "panel": "#FFFFFF", "panel2": "#F5F7FA", "line": "#D0D7E0", "ink": "#16202B", "ink2": "#4A5665", "ink3": "#7B8694",
+     "eq": "#DCE3EB", "eq_s": "#5F6B7A", "warn": "#E3A21A", "warn_bg": "#F4DFA8", "bad": "#C8261B", "bad_bg": "#F2C1BC", "sel": "#2C5D8F"}
 FILL = {0: C["eq"], 1: C["warn_bg"], 2: C["bad_bg"]}
 STROKE = {0: C["eq_s"], 1: C["warn"], 2: C["bad"]}
 LEVEL_KO = {0: "정상", 1: "주의", 2: "이상"}
@@ -239,17 +239,17 @@ def machine_svg(r):
     cyc = S["cycle"][0]
     return f'''<svg viewBox="0 0 1000 356" xmlns="http://www.w3.org/2000/svg" style="width:100%;height:auto;display:block">
 {"".join(chips)}
-<rect x="20" y="318" width="960" height="30" rx="2" fill="#CBCBC6" stroke="{C["line"]}"/>
-<rect x="64" y="290" width="26" height="28" fill="#BEBEB9"/><rect x="902" y="290" width="26" height="28" fill="#BEBEB9"/>
+<rect x="20" y="318" width="960" height="30" rx="2" fill="#E3E8EE" stroke="{C["line"]}"/>
+<rect x="64" y="290" width="26" height="28" fill="#C9D1DB"/><rect x="902" y="290" width="26" height="28" fill="#C9D1DB"/>
 {part("clamp", '<rect x="30" y="168" width="92" height="94" rx="4" fill="{f}" stroke="{s}" stroke-width="{w}"/><rect x="150" y="134" width="24" height="160" fill="{f}" stroke="{s}" stroke-width="{w}"/>')}
-<line x1="122" y1="158" x2="310" y2="158" stroke="#8E8F89" stroke-width="5"/><line x1="122" y1="270" x2="310" y2="270" stroke="#8E8F89" stroke-width="5"/>
-<rect x="122" y="205" width="28" height="18" fill="#AFAFAA"/>
+<line x1="122" y1="158" x2="310" y2="158" stroke="#98A3B0" stroke-width="5"/><line x1="122" y1="270" x2="310" y2="270" stroke="#98A3B0" stroke-width="5"/>
+<rect x="122" y="205" width="28" height="18" fill="#B4BECA"/>
 {label("clamp", 76, 288)}{tag("clamp", 76, 152)}
 {part("mold", '<rect x="180" y="166" width="48" height="96" fill="{f}" stroke="{s}" stroke-width="{w}"/><rect x="230" y="166" width="48" height="96" fill="{f}" stroke="{s}" stroke-width="{w}"/>')}
 <path d="M216 198 h28 v32 h-28 z" fill="none" stroke="{C["ink3"]}" stroke-dasharray="3 2"/>
 {label("mold", 229, 122)}{tag("mold", 229, 96)}
-<rect x="284" y="134" width="24" height="160" fill="#BEBEB9" stroke="{C["eq_s"]}" stroke-width="1.5"/>
-<path d="M308 210 L352 202 L352 234 L308 226 z" fill="#BEBEB9" stroke="{C["eq_s"]}" stroke-width="1.5"/>
+<rect x="284" y="134" width="24" height="160" fill="#C9D1DB" stroke="{C["eq_s"]}" stroke-width="1.5"/>
+<path d="M308 210 L352 202 L352 234 L308 226 z" fill="#C9D1DB" stroke="{C["eq_s"]}" stroke-width="1.5"/>
 {barrel}{btags}
 <line x1="356" y1="218" x2="744" y2="218" stroke="{C["ink3"]}" stroke-width="1.5" stroke-dasharray="9 6"/>
 <text x="550" y="266" text-anchor="middle" font-size="15" font-weight="{600 if blv else 500}" fill="{STROKE[blv] if blv else C["ink2"]}" {T}>가열 실린더 1–6구역 (1 = 노즐 쪽)</text>
@@ -259,7 +259,7 @@ def machine_svg(r):
 <circle cx="808" cy="217" r="21" fill="none" stroke="{C["ink3"]}" stroke-width="1.5"/><path d="M808 196 v42 M787 217 h42" stroke="{C["ink3"]}" stroke-width="1.5"/>
 {label("screw", 808, 288)}{tag("screw", 808, 158)}
 {part("inject", '<rect x="868" y="182" width="100" height="70" rx="4" fill="{f}" stroke="{s}" stroke-width="{w}"/>')}
-<rect x="868" y="209" width="30" height="16" fill="#AFAFAA"/>
+<rect x="868" y="209" width="30" height="16" fill="#B4BECA"/>
 {label("inject", 918, 288)}{tag("inject", 918, 168)}
 <g><title>{esc(S["cycle"][1])}</title><rect x="852" y="84" width="128" height="50" rx="4" fill="{FILL[cyc] if cyc else C["panel2"]}" stroke="{STROKE[cyc] if cyc else C["line"]}" stroke-width="{2.5 if cyc else 1}"/>
 <text x="916" y="104" text-anchor="middle" font-size="12.5" fill="{C["ink2"]}" {T}>사이클 시간</text>
@@ -320,7 +320,7 @@ def legend_html():
          "최종 AE 경보가 꼽은 원인 후보 순위 (원인 확정 아님)"),
         (f'<svg width="34" height="16"><path d="M1 12 l6 -3 l5 2 l6 -7 l5 4 l10 -3" fill="none" stroke="{C["ink"]}" stroke-width="1.5"/>'
          f'<line x1="0" x2="34" y1="6" y2="6" stroke="{C["bad"]}" stroke-dasharray="4 3"/></svg>', "경보 점수 · 경보선", "점선을 넘으면 경보 (holdout 99.5% 분위)"),
-        (f'<svg width="44" height="18"><rect x="1" y="6" width="42" height="9" fill="{C["panel2"]}" stroke="#C9C9C4"/><rect x="12" y="6" width="20" height="9" fill="#BDBDB8"/>'
+        (f'<svg width="44" height="18"><rect x="1" y="6" width="42" height="9" fill="{C["panel2"]}" stroke="#D3DAE3"/><rect x="12" y="6" width="20" height="9" fill="#C3CCD7"/>'
          f'<line x1="22" x2="22" y1="3" y2="18" stroke="{C["ink3"]}" stroke-width="1.5"/><path d="M33 0 l4 6 h-8 z" fill="{C["bad"]}" transform="rotate(180 33 3)"/></svg>',
          "평소 범위 · 현재값", "짙은 띠 = 평소 범위, 세로선 = 평소값, 삼각형 = 현재값"),
     ]
@@ -359,13 +359,13 @@ def board_html(p, h, stt, sub, r, events, kpi, thr, queue):
 .grid{{display:grid;grid-template-columns:1.15fr 1fr 1fr;gap:10px;margin-top:10px}}
 .pn{{background:{C["panel"]};border:1px solid {C["line"]};border-radius:6px;padding:12px}}
 .pt{{font-size:13.5px;font-weight:600;color:{C["ink2"]};margin:0 0 8px;display:flex;align-items:center;gap:6px}}
-ul{{list-style:none;margin:0;padding:0}} li{{display:flex;gap:8px;align-items:flex-start;font-size:13px;padding:6px 0;border-bottom:1px solid #D2D2CD}}
+ul{{list-style:none;margin:0;padding:0}} li{{display:flex;gap:8px;align-items:flex-start;font-size:13px;padding:6px 0;border-bottom:1px solid #E6EAF0}}
 li .t{{color:{C["ink2"]};font-size:12.5px;flex:none}}
-.g{{padding:8px 0 10px;border-bottom:1px solid #D2D2CD}} .gh{{display:flex;justify-content:space-between;align-items:baseline;font-size:13.5px}}
+.g{{padding:8px 0 10px;border-bottom:1px solid #E6EAF0}} .gh{{display:flex;justify-content:space-between;align-items:baseline;font-size:13.5px}}
 .gv{{font-size:16px;font-weight:600}} .gv small{{font-size:11px;color:{C["ink3"]};font-weight:500}}
 .rk{{background:{C["ink"]};color:#fff;font-size:11px;padding:1px 5px;border-radius:3px;margin-right:6px}}
-.gb{{position:relative;height:14px;margin-top:7px;background:{C["panel2"]};border:1px solid #C9C9C4;border-radius:2px}}
-.gw{{position:absolute;top:0;bottom:0;background:#DADAD5}} .gn3{{position:absolute;top:0;bottom:0;background:#BDBDB8}}
+.gb{{position:relative;height:14px;margin-top:7px;background:{C["panel2"]};border:1px solid #D3DAE3;border-radius:2px}}
+.gw{{position:absolute;top:0;bottom:0;background:#E7ECF2}} .gn3{{position:absolute;top:0;bottom:0;background:#C3CCD7}}
 .gm{{position:absolute;top:-3px;bottom:-3px;width:1.5px;background:{C["ink3"]}}}
 .gp{{position:absolute;top:-9px;width:0;height:0;margin-left:-7px;border-left:7px solid transparent;border-right:7px solid transparent;border-top:10px solid}}
 .gf{{display:flex;justify-content:space-between;font-size:11.5px;color:{C["ink3"]};margin-top:4px}}
