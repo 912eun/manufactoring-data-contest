@@ -94,7 +94,7 @@ def icon(name, color, size=18, sw=2):
 
 
 st.markdown(FONTS + f"""<style>
-.stApp *:not([data-testid="stIconMaterial"]):not([class*="material-symbols"]) {{ font-family: 'IBM Plex Sans KR', sans-serif; }}
+.stApp *:not([data-testid*="Icon"]):not([class*="material-symbols"]) {{ font-family: 'IBM Plex Sans KR', sans-serif; }}
 [data-testid="stHeader"] {{ background: transparent; }}
 [data-testid="stToolbar"], [data-testid="stDecoration"] {{ display: none; }}
 .block-container {{ padding-top: 1.2rem; padding-bottom: 2rem; max-width: 1440px; }}
@@ -237,7 +237,7 @@ def machine_svg(r):
     btags = "".join(tag(f"b{i}", 384 + (i - 1) * 66, 182) for i in range(1, 7))
     blv = max(S[f"b{i}"][0] for i in range(1, 7))
     cyc = S["cycle"][0]
-    return f'''<svg viewBox="0 0 1000 400" xmlns="http://www.w3.org/2000/svg" style="width:100%;height:auto;display:block">
+    return f'''<svg viewBox="0 0 1000 356" xmlns="http://www.w3.org/2000/svg" style="width:100%;height:auto;display:block">
 {"".join(chips)}
 <rect x="20" y="318" width="960" height="30" rx="2" fill="#CBCBC6" stroke="{C["line"]}"/>
 <rect x="64" y="290" width="26" height="28" fill="#BEBEB9"/><rect x="902" y="290" width="26" height="28" fill="#BEBEB9"/>
@@ -264,7 +264,6 @@ def machine_svg(r):
 <g><title>{esc(S["cycle"][1])}</title><rect x="852" y="84" width="128" height="50" rx="4" fill="{FILL[cyc] if cyc else C["panel2"]}" stroke="{STROKE[cyc] if cyc else C["line"]}" stroke-width="{2.5 if cyc else 1}"/>
 <text x="916" y="104" text-anchor="middle" font-size="12.5" fill="{C["ink2"]}" {T}>사이클 시간</text>
 <text x="916" y="125" text-anchor="middle" font-size="17" font-weight="600" fill="{C["ink"]}" font-family="IBM Plex Mono, monospace">{fmt(r["Cycle_Time"])} s</text></g>{tag("cycle", 916, 72)}
-<text x="24" y="382" font-size="12.5" fill="{C["ink3"]}" {T}>회색 = 정상. 색은 평소(같은 세션 직전 30샷)와 다를 때만: 호박색 마름모 = 주의(|z| ≥ 3), 빨간 삼각형 = 이상(|z| ≥ 6). 검은 태그 = 최종 AE 경보의 원인 후보 순위.</text>
 </svg>'''
 
 
@@ -308,7 +307,28 @@ def trend_svg(h, thr):
 <polyline points="{pts}" fill="none" stroke="{C["ink"]}" stroke-width="1.6" vector-effect="non-scaling-stroke"/>{dots}</svg>'''
 
 
-def board_html(p, h, stt, sub, r, events, kpi, thr):
+def legend_html():
+    """그림 아래 작은 범례 칸. 정확한 정의는 마우스를 올리면 (title)."""
+    sw = lambda fill, stroke, w=1.5: f'<svg width="26" height="16"><rect x="1" y="1" width="24" height="14" rx="2" fill="{fill}" stroke="{stroke}" stroke-width="{w}"/></svg>'
+    items = [
+        (sw(C["eq"], C["eq_s"]), "정상", "평소 범위 안 (같은 세션 직전 30샷 대비 |z| < 3)"),
+        (sw(C["warn_bg"], C["warn"], 2) + '<svg width="14" height="14"><path d="M7 1 l6 6 l-6 6 l-6 -6 z" fill="' + C["warn"] + '"/></svg>', "주의",
+         "평소보다 벗어남 (|z| ≥ 3)"),
+        (sw(C["bad_bg"], C["bad"], 2) + '<svg width="14" height="14"><path d="M7 1 l6.5 12 h-13 z" fill="' + C["bad"] + '"/></svg>', "이상",
+         "크게 벗어남 (|z| ≥ 6)"),
+        (f'<span style="background:{C["ink"]};color:#fff;font-size:11px;font-weight:600;padding:1px 6px;border-radius:3px">AE 1</span>', "점검 순서",
+         "최종 AE 경보가 꼽은 원인 후보 순위 (원인 확정 아님)"),
+        (f'<svg width="34" height="16"><path d="M1 12 l6 -3 l5 2 l6 -7 l5 4 l10 -3" fill="none" stroke="{C["ink"]}" stroke-width="1.5"/>'
+         f'<line x1="0" x2="34" y1="6" y2="6" stroke="{C["bad"]}" stroke-dasharray="4 3"/></svg>', "경보 점수 · 경보선", "점선을 넘으면 경보 (holdout 99.5% 분위)"),
+        (f'<svg width="44" height="18"><rect x="1" y="6" width="42" height="9" fill="{C["panel2"]}" stroke="#C9C9C4"/><rect x="12" y="6" width="20" height="9" fill="#BDBDB8"/>'
+         f'<line x1="22" x2="22" y1="3" y2="18" stroke="{C["ink3"]}" stroke-width="1.5"/><path d="M33 0 l4 6 h-8 z" fill="{C["bad"]}" transform="rotate(180 33 3)"/></svg>',
+         "평소 범위 · 현재값", "짙은 띠 = 평소 범위, 세로선 = 평소값, 삼각형 = 현재값"),
+    ]
+    return '<div class="lg"><span class="lt">보는 법</span>' + "".join(
+        f'<span class="li" title="{esc(tip)}">{g}<span>{esc(t)}</span></span>' for g, t, tip in items) + "</div>"
+
+
+def board_html(p, h, stt, sub, r, events, kpi, thr, queue):
     head_icon = {"경보": icon("alarm", C["bad"], 26, 2.2), "주의": icon("caution", C["warn"], 26, 2.2), "정상": icon("ok", C["ink3"], 26),
                  "정지": icon("stop", C["ink3"], 26), "가동 전": icon("stop", C["ink3"], 26)}[stt]
     head_bg = {"경보": C["bad_bg"], "주의": C["warn_bg"]}.get(stt, C["panel"])
@@ -322,7 +342,10 @@ def board_html(p, h, stt, sub, r, events, kpi, thr):
         meta = (f'<span>{icon("clock", C["ink2"], 15)} {"경보 샷" if stt == "경보" else "현재 샷"} {r["ts"]:%H:%M:%S}</span>'
                 f'<span>{icon("lot", C["ink2"], 15)} 생산지시 {esc(r["lot"])}</span>'
                 f'<span>{icon("humidity", C["ink2"], 15)} 습도 z {rh:+.1f} · 표본 ×{RH_RR ** rh:.2f}</span>')
-    body = machine_svg(r) if r is not None else '<div class="empty big">아직 가동 기록이 없습니다. 재생을 눌러 주세요.</div>'
+    body = machine_svg(r) if r is not None else '<div class="empty big">이 라인은 지금 가동하지 않습니다.</div>'
+    reason_icon = {"모델 경보": ("alarm", C["bad"]), "기동·교체 후": ("restart", C["warn"]), "습도 가중 표본": ("humidity", C["ink3"])}
+    q_html = "".join(f'<li>{icon(*reason_icon[rs], 16)}<span class="t">{ts:%H:%M:%S}</span><span>{esc(rs)}{(" · " + esc(c_)) if c_ else ""}</span></li>'
+                     for ts, rs, c_ in queue) or '<li class="empty">대기 중인 검사가 없습니다.</li>'
     ranks = ae_ranks(r) if r is not None else {}
     return FONTS + f'''<style>
 *{{box-sizing:border-box}} body{{margin:0;font-family:'IBM Plex Sans KR',sans-serif;color:{C["ink"]};background:transparent}}
@@ -333,7 +356,7 @@ def board_html(p, h, stt, sub, r, events, kpi, thr):
 .kpis{{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin:10px 0}}
 .k{{background:{C["panel"]};border:1px solid {C["line"]};border-radius:6px;padding:9px 12px}}
 .kl{{font-size:12.5px;color:{C["ink2"]}}} .kv{{font-size:24px;font-weight:600;margin-top:2px}} .ks{{font-size:12px;color:{C["ink3"]}}}
-.grid{{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}}
+.grid{{display:grid;grid-template-columns:1.15fr 1fr 1fr;gap:10px;margin-top:10px}}
 .pn{{background:{C["panel"]};border:1px solid {C["line"]};border-radius:6px;padding:12px}}
 .pt{{font-size:13.5px;font-weight:600;color:{C["ink2"]};margin:0 0 8px;display:flex;align-items:center;gap:6px}}
 ul{{list-style:none;margin:0;padding:0}} li{{display:flex;gap:8px;align-items:flex-start;font-size:13px;padding:6px 0;border-bottom:1px solid #D2D2CD}}
@@ -347,172 +370,173 @@ li .t{{color:{C["ink2"]};font-size:12.5px;flex:none}}
 .gp{{position:absolute;top:-9px;width:0;height:0;margin-left:-7px;border-left:7px solid transparent;border-right:7px solid transparent;border-top:10px solid}}
 .gf{{display:flex;justify-content:space-between;font-size:11.5px;color:{C["ink3"]};margin-top:4px}}
 .empty{{display:flex;gap:8px;align-items:center;color:{C["ink3"]};font-size:13px;padding:8px 0}} .big{{padding:80px 0;justify-content:center}}
-.tr{{margin-top:8px}} .trl{{display:flex;justify-content:space-between;font-size:12px;color:{C["ink3"]};margin-bottom:2px}}
+.tr{{margin-top:8px}}
+.lg{{display:flex;flex-wrap:wrap;gap:6px 22px;align-items:center;margin-top:10px;padding:9px 14px;background:{C["panel"]};border:1px solid {C["line"]};border-radius:6px;font-size:12.5px;color:{C["ink2"]}}}
+.lg .li{{display:flex;align-items:center;gap:7px;cursor:help}} .lg .lt{{font-weight:600;color:{C["ink2"]};margin-right:2px}} .trl{{display:flex;justify-content:space-between;font-size:12px;color:{C["ink3"]};margin-bottom:2px}}
 </style>
 <div class="head">{head_icon}<div><div class="hl">{LINES[p]} · {stt}</div><div class="hs">{esc(sub)}</div></div><div class="meta">{meta}</div></div>
 <div class="kpis">{k_html}</div>
 <div class="pn">{body}
-  <div class="tr"><div class="trl"><span>최종 AE 경보 점수 — 최근 150샷</span><span>빨간 점선 = 경보선 {thr:.2f} · 삼각형 = 경보</span></div>{trend_svg(h, thr)}</div></div>
+  <div class="tr"><div class="trl"><span>경보 점수 추이 · 최근 150샷</span><span class="mono">경보선 {thr:.2f}</span></div>{trend_svg(h, thr)}</div></div>
+{legend_html()}
 <div class="grid">
- <div class="pn"><div class="pt">{icon("inspect", C["ink2"], 15)}지금 확인할 항목</div><div class="gg">{gauge_rows(r, ranks) if r is not None else ""}</div>
-  <div class="gf" style="margin-top:8px"><span>짙은 띠 = 평소 범위(±3), 옅은 띠 = ±6, 세로선 = 평소값, 삼각형 = 현재값</span></div></div>
+ <div class="pn"><div class="pt">{icon("caution", C["ink2"], 15)}지금 확인할 항목</div><div class="gg">{gauge_rows(r, ranks) if r is not None else ""}</div>
+</div>
+ <div class="pn"><div class="pt">{icon("inspect", C["ink2"], 15)}검사 대기 (우선순위순)</div><ul>{q_html}</ul></div>
  <div class="pn"><div class="pt">{icon("activity", C["ink2"], 15)}경보·이벤트 기록</div><ul>{ev_html}</ul></div>
 </div>'''
 
 
 data, THR = load()
-st.session_state.setdefault("results", {})
-st.session_state.setdefault("playing", False)
-
-with st.sidebar:
-    st.subheader("운영 설정")
-    startup_n = st.slider("기동·교체 후 검사 샷 수", 0, 60, 30, 5)
-    rand_pct = st.slider("표본 검사 기본 비율 (%)", 0.0, 5.0, 1.0, 0.5, help="그날 습도 z만큼 × 1.30^z 배로 조정")
-    show_label = st.toggle("실제 라벨 보기 (검증용)", False, help="재생 데이터에 기록된 실제 불량. 현장 운영에서는 끔")
-    st.divider()
-    st.caption(f"경보 모델: 팀 최종 AE (배포 설정) · 경보선 CN7 {THR['CN7']:.2f} · RG3 {THR['RG3']:.2f}")
-    st.caption("데이터: CN7·RG3 실측 공정 흐름 재생 (2020-03 ~ 2020-11)")
-
+STARTUP_N, RAND_RATE = 30, 0.01                                      # 운영 규칙 기본값 (시험장에서 검증한 P3)
+SPEED, TICK = 60, 1.0                                                # 1초에 실측 60초 진행
+SKIP_GAP = 600                                                       # 두 라인 모두 10분 넘게 샷이 없으면 다음 샷 직전으로 건너뜀
+START = pd.Timestamp("2020-10-16 03:45:00")                          # 처음 화면을 연 시점의 재생 위치 (경보가 있는 구간)
 for p in data:
-    data[p]["insp"] = insp_reason(data[p], startup_n, rand_pct / 100)
+    data[p]["insp"] = insp_reason(data[p], STARTUP_N, RAND_RATE)
+ALL_TS = np.sort(np.concatenate([g["ts"].to_numpy() for g in data.values()]))
+st.session_state.setdefault("clock", START)
 
-days = pd.concat([g.groupby("date").agg(shots=("ts", "size"), warns=("warn", "sum"), bad=("y", lambda x: int((x == 1).sum()))).assign(product=p)
-                  for p, g in data.items()]).reset_index()
-dsum = days.groupby("date").agg(shots=("shots", "sum"), warns=("warns", "sum"), bad=("bad", "sum"), lines=("product", lambda x: ", ".join(x)))
-dsum = dsum[dsum["shots"] >= 200]
-d_labels = {d: f"{d:%Y-%m-%d} · {r.lines} · {r.shots:,}샷 · 경보 {r.warns}" + (f" · 라벨 불량 {r.bad}" if show_label and r.bad else "")
-            for d, r in dsum.iterrows()}
+st.markdown(f"""<style>
+[data-testid="stSidebar"], [data-testid="stSidebarCollapsedControl"], [data-testid="stSidebarNav"] {{ display: none !important; }}
+</style>""", unsafe_allow_html=True)
 
-top = st.columns([3.2, 3, 2, 1.8], vertical_alignment="bottom")
-top[0].markdown(f"<div style='display:flex;align-items:center;gap:10px'>{icon('activity', C['ink'], 26, 2.2)}"
-                f"<div><div style='font-size:22px;font-weight:700'>사출 공정 경보 콘솔</div>"
-                f"<div style='font-size:13px;color:{C['ink2']}'>실측 흐름 재생 · 최종 AE 경보 · 운영 규칙 검사</div></div></div>", unsafe_allow_html=True)
-day = top[1].selectbox("운영일", list(d_labels), index=list(d_labels).index(dsum.eval("warns + 5 * bad").idxmax()), format_func=d_labels.get)
-speed = top[2].select_slider("재생 속도", [30, 60, 180, 600, 1800], value=180, format_func=lambda x: f"×{x}")
-today = {p: g[g["date"] == day] for p, g in data.items()}
-t0 = min(g["ts"].min() for g in today.values() if len(g))
-t1 = max(g["ts"].max() for g in today.values() if len(g))
-if st.session_state.get("day") != day:
-    st.session_state.update(day=day, clock=t0 + pd.Timedelta(minutes=30), playing=False)
-with top[3]:
-    b = st.columns(3)
-    if b[0].button("", icon=":material/pause:" if st.session_state.playing else ":material/play_arrow:", use_container_width=True, help="재생 / 일시정지"):
-        st.session_state.playing = not st.session_state.playing
-        st.rerun()
-    if b[1].button("", icon=":material/skip_next:", use_container_width=True, help="다음 경보로 이동"):
-        nxt = [g.loc[(g["ts"] > st.session_state.clock) & g["warn"], "ts"].min() for g in today.values() if len(g)]
-        nxt = [x for x in nxt if pd.notna(x)]
-        if nxt:
-            st.session_state.clock = min(nxt) + pd.Timedelta(seconds=1)
-    if b[2].button("", icon=":material/first_page:", use_container_width=True, help="그날 처음으로"):
-        st.session_state.clock = t0
+
+def advance(clock):
+    clock = clock + pd.Timedelta(seconds=SPEED * TICK)
+    i = np.searchsorted(ALL_TS, np.datetime64(clock))
+    if i >= len(ALL_TS):
+        return START                                                 # 데이터 끝 → 처음으로
+    nxt = pd.Timestamp(ALL_TS[i])
+    if (nxt - clock).total_seconds() > SKIP_GAP:
+        clock = nxt - pd.Timedelta(seconds=30)
+    return clock
 
 
 def line_status(p, h, clock):
     if not len(h):
-        return "가동 전", "오늘 아직 생산 기록 없음", None
+        return "정지", "오늘 아직 생산 기록 없음", None
     cur = h.iloc[-1]
     if (clock - cur["ts"]).total_seconds() > 1800:
         return "정지", f"마지막 샷 {cur['ts']:%H:%M} 이후 생산 기록 없음", cur
     w = h[h["warn"]].tail(1)
     if len(w) and w.index[0] >= h.index[-3]:
         return "경보", "그 샷과 다음 2샷 검사 · 그림에 표시된 부위부터 점검", w.iloc[0]
-    if cur["since_restart"] < startup_n:
-        return "주의", f"{cur['restart_kind']} 후 {int(cur['since_restart']) + 1}샷째 — 검사 구간 {startup_n}샷", cur
+    if cur["since_restart"] < STARTUP_N:
+        return "주의", f"{cur['restart_kind']} 후 {int(cur['since_restart']) + 1}샷째 — 검사 구간 {STARTUP_N}샷", cur
     return "정상", (f"경보 점수 {cur['score']:.2f} / 경보선 {THR[p]:.2f}" if pd.notna(cur["score"]) else "세션 초반 — 기준 샷을 모으는 중"), cur
 
 
-@st.fragment(run_every=1.0 if st.session_state.playing else None)
-def live():
-    if st.session_state.playing:
-        st.session_state.clock = min(st.session_state.clock + pd.Timedelta(seconds=speed), t1)
-        if st.session_state.clock >= t1:
-            st.session_state.playing = False
-    clock = st.session_state.clock
-    info = {p: (g[g["ts"] <= clock],) + line_status(p, g[g["ts"] <= clock], clock) for p, g in today.items()}
+def header(line_key, info, right_html):
+    """제목 · 라인 선택 · 오른쪽 정보. 선택된 라인 코드 반환."""
     opts = list(info)
-    default = next((p for p in opts if info[p][1] == "경보"), next((p for p in opts if len(info[p][0])), opts[0]))
-    c1, c2 = st.columns([3, 2], vertical_alignment="center")
-    p = c1.segmented_control("라인", opts, default=default, format_func=LINES.get, key=f"line_{day}", label_visibility="collapsed") or default
+    auto = next((p for p in opts if info[p][1] == "경보"), next((p for p in opts if info[p][1] != "정지"), opts[0]))
+    c0, c1, c2 = st.columns([3.2, 2, 2.2], vertical_alignment="center")
+    c0.markdown(f"<div style='display:flex;align-items:center;gap:10px'>{icon('activity', C['ink'], 26, 2.2)}"
+                f"<div><div style='font-size:22px;font-weight:700'>사출 공정 경보 콘솔</div>"
+                f"<div style='font-size:13px;color:{C['ink2']}'>CN7 · RG3 라인 · 최종 AE 경보 · 운영 규칙 검사</div></div></div>", unsafe_allow_html=True)
+    pick = c1.segmented_control("라인", ["자동"] + opts, default="자동", format_func=lambda q: "경보 라인 자동" if q == "자동" else LINES[q],
+                                key=line_key, label_visibility="collapsed")
+    p = auto if pick in (None, "자동") else pick
     others = " · ".join(f"{LINES[q]} {info[q][1]}" for q in opts if q != p)
-    c2.markdown(f"<div style='text-align:right;font-size:13px;color:{C['ink2']}'>{others} &nbsp; "
-                f"<span style='font-family:IBM Plex Mono,monospace;font-size:15px;color:{C['ink']}'>{clock:%Y-%m-%d %H:%M:%S}</span></div>",
+    c2.markdown(f"<div style='text-align:right;line-height:1.35'>{right_html}<br><span style='font-size:12.5px;color:{C['ink3']}'>{others}</span></div>",
                 unsafe_allow_html=True)
+    return p
+
+
+def render(clock, line_key, right_html, show_label=False, height=1230):
+    """clock 시점의 보드. 그날 0시 ~ clock 사이 기록으로 지표·대기열·이벤트를 만든다."""
+    day = clock.normalize()
+    today = {p: g[(g["ts"] >= day) & (g["ts"] <= clock)] for p, g in data.items()}
+    info = {p: (h,) + line_status(p, h, clock) for p, h in today.items()}
+    p = header(line_key, info, right_html)
     h, stt, sub, r = info[p]
-    pend = sum(1 for k in h.loc[h["insp"] != "", "ts"] if st.session_state.results.get(f"{p}|{k}", "대기") == "대기")
+    pend = h[h["insp"] != ""]
     ct = h["Cycle_Time"].tail(1)
     kpi = [("오늘 생산", f"{len(h):,}", "샷"),
            ("경보", f"{int(h['warn'].sum())}", f"경보선 {THR[p]:.2f}"),
-           ("검사 대기", f"{pend}", "샷 · 아래 대기열"),
-           ("검사율", f"{100 * (h['insp'] != '').mean():.1f}%" if len(h) else "—", "운영 규칙 기준"),
+           ("검사 대상", f"{len(pend)}", "운영 규칙 기준"),
+           ("검사율", f"{100 * len(pend) / len(h):.1f}%" if len(h) else "—", "오늘 누적"),
            ("사이클 시간", f"{fmt(ct.iloc[0])} s" if len(ct) else "—", f"평소 {fmt(r.get('med_Cycle_Time'))} s" if r is not None else "")]
+    queue = []
+    for _, rr in pend.sort_values("ts", ascending=False).head(40).iterrows():
+        c_ = ", ".join(KO.get(rr.get(f"cause_{j}"), "") for j in (1, 2) if pd.notna(rr.get(f"cause_{j}"))) if rr["insp"] == "모델 경보" else ""
+        if show_label and rr["y"] == 1:
+            c_ = (c_ + " · " if c_ else "") + "실제 불량: " + (rr["reason"] if isinstance(rr["reason"], str) else "불량")
+        queue.append((PRIORITY[rr["insp"]], -rr["ts"].value, rr["ts"], rr["insp"], c_))
+    queue = [(ts, rs, c_) for _, _, ts, rs, c_ in sorted(queue)[:9]]
     events = []
     for _, rr in h[h["warn"]].iterrows():
         events.append((rr["ts"], "경보 — AE 원인 후보: " + ", ".join(KO.get(rr.get(f"cause_{j}"), "") for j in (1, 2) if pd.notna(rr.get(f"cause_{j}"))),
                        "alarm", C["bad"]))
     for _, rr in h[h["order"]].iterrows():
-        events.append((rr["ts"], f"생산지시 교체 → {startup_n}샷 검사", "lot", C["warn"]))
+        events.append((rr["ts"], f"생산지시 교체 → {STARTUP_N}샷 검사", "lot", C["warn"]))
     for _, rr in h[h["cold"]].iterrows():
-        events.append((rr["ts"], f"냉간 기동 → {startup_n}샷 검사", "restart", C["warn"]))
+        events.append((rr["ts"], f"냉간 기동 → {STARTUP_N}샷 검사", "restart", C["warn"]))
     for _, rr in h[h["stop"]].iterrows():
         events.append((rr["ts"], "30분 이상 정지 후 재가동", "stop", C["ink3"]))
+    if show_label:
+        for _, rr in h[h["y"] == 1].iterrows():
+            caught = "검사에 포함" if rr["insp"] else "검사 밖"
+            events.append((rr["ts"], f"[검증] 실제 불량 {rr['reason'] if isinstance(rr['reason'], str) else ''} · {caught}", "inspect", C["sel"]))
     events = sorted(events, key=lambda e: e[0], reverse=True)[:9]
-    components.html(board_html(p, h, stt, sub, r, events, kpi, THR[p]), height=1240, scrolling=False)
-    if st.session_state.playing:
-        st.caption("재생 중입니다. 검사 결과를 입력하려면 일시정지하세요.")
+    components.html(board_html(p, h, stt, sub, r, events, kpi, THR[p], queue), height=height, scrolling=False)
 
 
-live()
+MODES = {"live": ":material/sensors: 실시간", "demo": ":material/tune: 데모 확인"}
+mode = st.segmented_control("화면", list(MODES), default="live", format_func=MODES.get, key="mode", label_visibility="collapsed") or "live"
 
-clock = st.session_state.clock
-with st.expander("검사 대기열 · 결과 입력", expanded=not st.session_state.playing, icon=":material/fact_check:"):
-    q = []
-    for p, g in today.items():
-        for _, r in g[(g["ts"] <= clock) & (g["insp"] != "")].iterrows():
-            key = f"{p}|{r['ts']}"
-            row = {"key": key, "시각": r["ts"], "라인": LINES[p], "사유": r["insp"], "우선": PRIORITY[r["insp"]],
-                   "점검 부위 (AE 순위)": " · ".join(f"{j}. {KO.get(r[f'cause_{j}'], '')}" for j in (1, 2, 3)) if r["insp"] == "모델 경보" and pd.notna(r.get("cause_1")) else "",
-                   "검사 결과": st.session_state.results.get(key, "대기")}
-            if show_label:
-                row["실제 라벨"] = (r["reason"] if isinstance(r["reason"], str) else "불량") if r["y"] == 1 else ("양품" if r["y"] == 0 else "라벨 없음")
-            q.append(row)
-    if q:
-        Q = pd.DataFrame(q)
-        only_pending = st.toggle("대기 중인 것만", True)
-        V = (Q[Q["검사 결과"] == "대기"] if only_pending else Q).sort_values(["우선", "시각"], ascending=[True, False]).head(60)
-        c = st.columns(4)
-        c[0].metric("검사 대상 (오늘 누적)", len(Q))
-        c[1].metric("대기", int((Q["검사 결과"] == "대기").sum()))
-        c[2].metric("검사 완료", int((Q["검사 결과"] != "대기").sum()))
-        c[3].metric("발견 불량", int(Q["검사 결과"].isin(RESULTS[2:]).sum()))
-        cfg = {"key": None, "시각": st.column_config.DatetimeColumn(format="HH:mm:ss"), "검사 결과": st.column_config.SelectboxColumn(options=RESULTS, required=True)}
-        if st.session_state.playing:
-            st.dataframe(V.drop(columns=["우선"]), hide_index=True, use_container_width=True, column_config=cfg)
-        else:
-            ed = st.data_editor(V.drop(columns=["우선"]), hide_index=True, use_container_width=True, key=f"ed_{day}",
-                                disabled=[c_ for c_ in V.columns if c_ != "검사 결과"], column_config=cfg)
-            changed = False
-            for k, v in zip(ed["key"], ed["검사 결과"]):
-                if st.session_state.results.get(k, "대기") != v:
-                    st.session_state.results[k] = v
-                    changed = True
-            if changed:
-                st.rerun()
-        log = pd.DataFrame([{"라인": k.split("|")[0], "시각": k.split("|")[1], "검사 결과": v} for k, v in st.session_state.results.items() if v != "대기"])
-        st.download_button("검사 기록 내보내기 (CSV)", log.to_csv(index=False).encode("utf-8-sig"), f"inspection_{day}.csv", "text/csv",
-                           disabled=log.empty, icon=":material/download:")
-    else:
-        st.caption("아직 검사 대상이 없습니다.")
+if mode == "live":
+    @st.fragment(run_every=TICK)
+    def live():
+        st.session_state.clock = clock = advance(st.session_state.clock)
+        right = (f"<span style='display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:{C['ink2']}'>"
+                 f"<span style='width:8px;height:8px;border-radius:50%;background:{C['bad']};display:inline-block;animation:pl 1.6s infinite'></span>"
+                 f"실측 흐름 재생 중</span><br><span style='font-family:IBM Plex Mono,monospace;font-size:20px;font-weight:600'>{clock:%H:%M:%S}</span>"
+                 "<style>@keyframes pl{0%,100%{opacity:1}50%{opacity:.25}}</style>")
+        render(clock, "line_live", right)
+    live()
 
-with st.expander("이 화면의 규칙과 근거", icon=":material/info:"):
-    st.markdown(f"""
-- **화면 원칙 (ISA-101 고성능 HMI):** 정상은 회색으로 두고, 평소와 다를 때만 색을 씁니다. 호박색 마름모는 주의, 빨간 삼각형은 이상입니다. 색과 모양을 함께 써서 색각 이상이 있어도 구분됩니다.
-- **부위 판정:** 각 공정값을 같은 세션 직전 30샷과 비교한 로버스트 z입니다(|z| ≥ {Z_WARN:.0f} 주의, ≥ {Z_BAD:.0f} 이상). 24개 공정값을 모두 부위에 연결했습니다.
-  - 형체부: 형체 시간·형개 위치 / 금형: 금형 온도 3·4 / 실린더 1~6구역: 구역 온도 / 호퍼: 호퍼 온도
-  - 스크루·계량: 계량 시간·위치, 스크루 회전수, 배압, 쿠션 위치 / 사출 실린더: 사출 속도·압력, 절환 압력, 사출·충전 시간
-- **경보:** 팀 최종 AE(배포 설정)의 같은 세션 기준 비율이 경보선(holdout 99.5% 분위)을 넘으면 경보입니다. AE가 꼽은 원인 후보 변수의 부위에 검은 태그로 순위를 붙입니다. 그 샷과 다음 2샷을 검사합니다.
-- **기동·교체 후 검사:** 2시간 이상 정지 후 재가동하거나 생산지시가 바뀌면 이후 {startup_n}샷을 검사합니다(교체 직후 50샷에 공정 급변의 42%).
-- **습도 가중 표본:** 기본 {rand_pct:.1f}% × 1.30^습도z (다른 제품 694로트에서 습도 1SD당 불량 1.30배).
-- **근거:** 이 검사 규칙은 시뮬레이터 시험장에서 같은 검사량 무작위보다 +13~19%p 더 찾았습니다(하한 +7.6%p, '분석·실험 보고서' 페이지).
-- **주의:** 색과 순위는 점검 순서 제안이며 원인을 확정하지 않습니다. 가스 불량은 공정값에 흔적이 거의 없어 그림에 드러나지 않을 수 있습니다.
-""")
+else:
+    days = pd.concat([g.groupby("date").agg(shots=("ts", "size"), warns=("warn", "sum"), bad=("y", lambda x: int((x == 1).sum()))).assign(product=p)
+                      for p, g in data.items()]).reset_index()
+    dsum = days.groupby("date").agg(shots=("shots", "sum"), warns=("warns", "sum"), bad=("bad", "sum"), lines=("product", lambda x: ", ".join(x)))
+    dsum = dsum[dsum["shots"] >= 200]
+    st.session_state.setdefault("demo_playing", False)
+    ctl = st.columns([3, 2.2, 1.6, 1.6], vertical_alignment="bottom")
+    show_label = ctl[3].toggle("실제 라벨 보기", False, help="재생 데이터에 기록된 실제 불량을 대기열·이벤트에 표시 (검증용)")
+    labels = {d: f"{d:%Y-%m-%d} · {r.lines} · {r.shots:,}샷 · 경보 {r.warns}" + (f" · 실제 불량 {r.bad}" if show_label and r.bad else "")
+              for d, r in dsum.iterrows()}
+    dday = ctl[0].selectbox("운영일", list(labels), index=list(labels).index(dsum.eval("warns + 5 * bad").idxmax()), format_func=labels.get)
+    speed = ctl[1].select_slider("재생 속도", [30, 60, 180, 600, 1800], value=180, format_func=lambda x: f"×{x}")
+    g_day = {p: g[g["date"] == dday] for p, g in data.items()}
+    t0 = min(g["ts"].min() for g in g_day.values() if len(g))
+    t1 = max(g["ts"].max() for g in g_day.values() if len(g))
+    if st.session_state.get("demo_day") != dday:
+        st.session_state.update(demo_day=dday, demo_clock=t0 + pd.Timedelta(minutes=30), demo_playing=False)
+    with ctl[2]:
+        b = st.columns(3)
+        if b[0].button("", icon=":material/pause:" if st.session_state.demo_playing else ":material/play_arrow:", use_container_width=True,
+                       help="재생 / 일시정지", key="d_play"):
+            st.session_state.demo_playing = not st.session_state.demo_playing
+            st.rerun()
+        if b[1].button("", icon=":material/skip_next:", use_container_width=True, help="다음 경보로 이동", key="d_next"):
+            nxt = [g.loc[(g["ts"] > st.session_state.demo_clock) & g["warn"], "ts"].min() for g in g_day.values() if len(g)]
+            nxt = [x for x in nxt if pd.notna(x)]
+            if nxt:
+                st.session_state.demo_clock = min(nxt) + pd.Timedelta(seconds=1)
+        if b[2].button("", icon=":material/first_page:", use_container_width=True, help="그날 처음으로", key="d_first"):
+            st.session_state.demo_clock = t0
+
+    @st.fragment(run_every=1.0 if st.session_state.demo_playing else None)
+    def demo():
+        if st.session_state.demo_playing:
+            st.session_state.demo_clock = min(st.session_state.demo_clock + pd.Timedelta(seconds=speed), t1)
+            if st.session_state.demo_clock >= t1:
+                st.session_state.demo_playing = False
+        clock = st.session_state.demo_clock
+        frac = float((clock - t0) / max(t1 - t0, pd.Timedelta(seconds=1)))
+        right = (f"<span style='font-size:12.5px;color:{C['ink2']}'>데모 재생 · {dday:%Y-%m-%d} · {100 * frac:.0f}%</span>"
+                 f"<br><span style='font-family:IBM Plex Mono,monospace;font-size:20px;font-weight:600'>{clock:%H:%M:%S}</span>")
+        render(clock, "line_demo", right, show_label=show_label)
+    demo()
