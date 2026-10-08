@@ -1,13 +1,16 @@
 """사출 공정 경보 콘솔 (현장 작업자 화면). 실행: streamlit run app/streamlit_app.py (첫 페이지)
 
-화면 가운데 = 사출성형기 측면도. 공정값 24개를 기계 부위와 공정 단계에 연결해, 어느 부위·어느 단계에서 평소와 달라졌는지 색으로 보여 준다.
-  부위 색   : 센서마다 같은 세션 직전 30샷 대비 로버스트 z (|z| ≥ 3 주의, ≥ 6 이상). 기준폭 = max(IQR/1.349, 기록 해상도 × 2)
-  경보      : 팀 최종 AE 배포 설정(run_final.py 경보 모델, 같은 세션 기준 비율 > holdout 99.5%). 경보 시 AE 원인 후보 부위에 ①②③
-  검사 규칙 : 시험장에서 검증한 운영 규칙(P3) — 경보 샷과 다음 2샷 + 냉간 기동·생산지시 교체 후 N샷 + 습도 가중 표본(기본 1% × 1.30^습도z)
-데이터: CN7·RG3 실측 공정 흐름을 시간순으로 재생 (운영은 실측 기준). 점수·원인 후보는 app/export_data.py가 미리 계산.
-실린더 구역 번호: 1구역이 노즐 쪽(설정 온도가 1구역 285°C → 6구역 235°C로 낮아짐, 호퍼 쪽이 가장 낮음).
-분석·실험 결과(시뮬레이터, 검증 표)는 '분석·실험 보고서' 페이지 (app/report.py).
+디자인: ISA-101 고성능 HMI 원칙 — 회색 바탕, 정상 설비는 회색, 색은 이상 상태에만(빨강 = 경보·이상, 호박색 = 주의), 색과 모양을 함께 씀.
+         값은 정상 범위 띠 위의 지침(아날로그 표시)으로. 핵심 지표 5개. 아이콘은 Lucide(MIT) 선 아이콘, 버튼은 Material 아이콘.
+화면: 상단 상태줄(시각·라인·경보 수) → 왼쪽 경보 목록 / 가운데 사출성형기 측면도(부위·공정 단계 이상) / 오른쪽 이상 항목 지침
+     → 검사 대기열(결과 입력·기록 내보내기)
+판정  부위 색   : 센서마다 같은 세션 직전 30샷 대비 로버스트 z (|z| ≥ 3 주의, ≥ 6 이상). 기준폭 = max(IQR/1.349, 기록 해상도 × 2)
+      경보      : 팀 최종 AE 배포 설정(run_final.py 경보 모델, 같은 세션 기준 비율 > holdout 99.5%). 경보 시 AE 원인 후보 부위에 순위 표시
+      검사 규칙 : 시험장에서 검증한 운영 규칙(P3) — 경보 샷과 다음 2샷 + 냉간 기동·생산지시 교체 후 N샷 + 습도 가중 표본(기본 1% × 1.30^습도z)
+데이터: CN7·RG3 실측 공정 흐름 재생 (운영은 실측 기준). 점수·원인 후보는 app/export_data.py가 미리 계산.
+실린더 구역 번호: 1구역이 노즐 쪽(기록 온도가 1구역 285°C → 6구역 235°C로 낮아짐).
 """
+import html
 import os
 import sys
 from pathlib import Path
@@ -32,43 +35,77 @@ KO = {"Injection_Time": "사출 시간", "Filling_Time": "충전 시간", "Plast
       "Max_Injection_Pressure": "최대 사출 압력", "Max_Switch_Over_Pressure": "절환 압력", "Max_Back_Pressure": "최대 배압",
       "Average_Back_Pressure": "평균 배압", "Hopper_Temperature": "호퍼 온도", "Mold_Temperature_3": "금형 온도 3", "Mold_Temperature_4": "금형 온도 4",
       **{f"Barrel_Temperature_{i}": f"실린더 {i}구역 온도" for i in range(1, 7)}}
-PARTS = {   # 기계 부위 → 공정값
+UNIT = {"Injection_Time": "s", "Filling_Time": "s", "Plasticizing_Time": "s", "Cycle_Time": "s", "Clamp_Close_Time": "s", "Cushion_Position": "mm",
+        "Plasticizing_Position": "mm", "Clamp_Open_Position": "mm", "Max_Injection_Speed": "mm/s", "Max_Screw_RPM": "rpm", "Average_Screw_RPM": "rpm",
+        "Max_Injection_Pressure": "MPa", "Max_Switch_Over_Pressure": "MPa", "Max_Back_Pressure": "MPa", "Average_Back_Pressure": "MPa",
+        "Hopper_Temperature": "°C", "Mold_Temperature_3": "°C", "Mold_Temperature_4": "°C", **{f"Barrel_Temperature_{i}": "°C" for i in range(1, 7)}}
+PARTS = {
     "clamp": ("형체부", ["Clamp_Close_Time", "Clamp_Open_Position"]),
     "mold": ("금형", ["Mold_Temperature_3", "Mold_Temperature_4"]),
     **{f"b{i}": (f"실린더 {i}구역", [f"Barrel_Temperature_{i}"]) for i in range(1, 7)},
     "hopper": ("호퍼", ["Hopper_Temperature"]),
-    "screw": ("스크루 구동·계량", ["Plasticizing_Time", "Plasticizing_Position", "Max_Screw_RPM", "Average_Screw_RPM", "Max_Back_Pressure",
+    "screw": ("스크루·계량", ["Plasticizing_Time", "Plasticizing_Position", "Max_Screw_RPM", "Average_Screw_RPM", "Max_Back_Pressure",
                                "Average_Back_Pressure", "Cushion_Position"]),
     "inject": ("사출 실린더", ["Max_Injection_Speed", "Max_Injection_Pressure", "Max_Switch_Over_Pressure", "Injection_Time", "Filling_Time"]),
     "cycle": ("사이클", ["Cycle_Time"]),
 }
-STAGES = [   # 공정 단계 → 공정값 (한 사이클 순서)
+STAGES = [
     ("형체", ["Clamp_Close_Time"]),
     ("사출·충전", ["Injection_Time", "Filling_Time", "Max_Injection_Speed", "Max_Injection_Pressure"]),
     ("절환·보압", ["Max_Switch_Over_Pressure", "Cushion_Position"]),
-    ("계량(가소화)", ["Plasticizing_Time", "Plasticizing_Position", "Max_Screw_RPM", "Average_Screw_RPM", "Max_Back_Pressure",
-                  "Average_Back_Pressure", "Hopper_Temperature"] + [f"Barrel_Temperature_{i}" for i in range(1, 7)]),
+    ("계량·가소화", ["Plasticizing_Time", "Plasticizing_Position", "Max_Screw_RPM", "Average_Screw_RPM", "Max_Back_Pressure",
+                 "Average_Back_Pressure", "Hopper_Temperature"] + [f"Barrel_Temperature_{i}" for i in range(1, 7)]),
     ("냉각", ["Mold_Temperature_3", "Mold_Temperature_4"]),
     ("형개·취출", ["Clamp_Open_Position"]),
 ]
-LEVEL_COLOR = {0: "#cfe8d6", 1: "#f6d77a", 2: "#ef8a80"}
-LEVEL_STROKE = {0: "#3f8f5a", 1: "#b8860b", 2: "#c0392b"}
-LEVEL_KO = {0: "정상", 1: "주의", 2: "이상"}
-LAMP = {"경보": "#d64545", "주의": "#e0a100", "정상": "#1f9d55", "정지": "#8a8984", "가동 전": "#8a8984"}
 LINES = {"CN7": "CN7 라인", "RG3": "RG3 라인"}
 RH_RR = 1.30
 RESULTS = ["대기", "양품", "가스", "미성형", "기타 불량"]
 PRIORITY = {"모델 경보": 1, "기동·교체 후": 2, "습도 가중 표본": 3}
 Z_WARN, Z_BAD = 3.0, 6.0
 
-st.markdown("""<style>
-.card{padding:10px 14px;border-radius:12px;border:1px solid rgba(128,128,128,.28);display:flex;gap:12px;align-items:center}
-.dot{width:30px;height:30px;border-radius:50%;flex:none}
-.ct{font-weight:700;font-size:1.05rem}.cs{font-size:.8rem;opacity:.75}
+# ISA-101 팔레트: 정상 = 회색 계열, 이상만 색
+C = {"bg": "#D7D7D3", "panel": "#E5E5E1", "panel2": "#EEEEEA", "line": "#A3A39E", "ink": "#1E1F1C", "ink2": "#565751", "ink3": "#7A7B75",
+     "eq": "#C4C4BF", "eq_s": "#6F706A", "warn": "#E3A21A", "warn_bg": "#F4DFA8", "bad": "#C8261B", "bad_bg": "#F2C1BC", "sel": "#2C5D8F"}
+FILL = {0: C["eq"], 1: C["warn_bg"], 2: C["bad_bg"]}
+STROKE = {0: C["eq_s"], 1: C["warn"], 2: C["bad"]}
+LEVEL_KO = {0: "정상", 1: "주의", 2: "이상"}
+FONTS = ('<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>'
+         '<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=IBM+Plex+Sans+KR:wght@400;500;600;700&display=swap" rel="stylesheet">')
+
+# Lucide 아이콘 (MIT, lucide.dev) — 선 아이콘 경로
+ICON = {
+    "alarm": '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+    "caution": '<path d="M2.7 10.3a2.41 2.41 0 0 0 0 3.41l7.59 7.59a2.41 2.41 0 0 0 3.41 0l7.59-7.59a2.41 2.41 0 0 0 0-3.41L13.7 2.71a2.41 2.41 0 0 0-3.41 0z"/><path d="M12 8v4"/><path d="M12 16h.01"/>',
+    "ok": '<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',
+    "stop": '<path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/>',
+    "restart": '<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>',
+    "lot": '<path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"/><path d="M12 22V12"/><path d="m3.3 7 8.7 5 8.7-5"/>',
+    "humidity": '<path d="M12 22a7 7 0 0 0 7-7c0-2-1-3.9-3-5.5s-3.5-4-4-6.5c-.5 2.5-2 4.9-4 6.5C6 11.1 5 13 5 15a7 7 0 0 0 7 7z"/>',
+    "clock": '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+    "inspect": '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+    "activity": '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>',
+}
+
+
+def icon(name, color, size=18, sw=2):
+    return (f'<svg width="{size}" height="{size}" viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="{sw}" '
+            f'stroke-linecap="round" stroke-linejoin="round" style="flex:none;vertical-align:-3px">{ICON[name]}</svg>')
+
+
+st.markdown(FONTS + f"""<style>
+.stApp *:not([data-testid="stIconMaterial"]):not([class*="material-symbols"]) {{ font-family: 'IBM Plex Sans KR', sans-serif; }}
+[data-testid="stHeader"] {{ background: transparent; }}
+[data-testid="stToolbar"], [data-testid="stDecoration"] {{ display: none; }}
+.block-container {{ padding-top: 1.2rem; padding-bottom: 2rem; max-width: 1440px; }}
+[data-testid="stSidebar"] {{ background: {C['panel']}; border-right: 1px solid {C['line']}; }}
+div[data-testid="stExpander"] details {{ background: {C['panel']}; border: 1px solid {C['line']}; border-radius: 6px; }}
+.stButton > button {{ border-radius: 6px; border: 1px solid {C['line']}; background: {C['panel2']}; }}
+.stButton > button:hover {{ border-color: {C['sel']}; color: {C['sel']}; }}
+h1, h2, h3 {{ letter-spacing: -0.01em; }}
 </style>""", unsafe_allow_html=True)
 
 
-# ---------------------------------------------------------------- 데이터
 @st.cache_data
 def load():
     t = pd.read_csv(DATA / "timeline.csv.gz", parse_dates=["ts"])
@@ -95,7 +132,7 @@ def load():
         scale = (iqr / 1.349).clip(lower=pd.Series({f: 2 * res[f] for f in FEATS}), axis=1)
         z = (g[FEATS] - med) / scale
         for f in FEATS:
-            g[f"z_{f}"], g[f"med_{f}"] = z[f], med[f]
+            g[f"z_{f}"], g[f"med_{f}"], g[f"s_{f}"] = z[f], med[f], scale[f]
         gap = g["ts"].diff().dt.total_seconds()
         g["cold"] = first & (gap.isna() | (gap > 7200))
         g["order"] = g["lot"].ne(g["lot"].shift()) & g["lot"].shift().notna()
@@ -137,9 +174,11 @@ def fmt(v):
     return "—" if pd.isna(v) else (f"{v:.2f}" if abs(v) < 100 else f"{v:.1f}")
 
 
-def machine_svg(r, status):
-    """측면도 SVG. r = 표시할 샷 (Series)."""
-    ranks = ae_ranks(r)
+def esc(x):
+    return html.escape(str(x))
+
+
+def part_state(r, ranks):
     state = {}
     for k, (name, vs) in PARTS.items():
         lv, tips, rk = 0, [], []
@@ -149,87 +188,176 @@ def machine_svg(r, status):
                 l_ = max(l_, 1)
                 rk.append(ranks[f])
             lv = max(lv, l_)
-            tips.append(f"{KO[f]}: {fmt(r[f])} (평소 {fmt(r.get('med_' + f))}, z {z:+.1f})" if pd.notna(z) else f"{KO[f]}: {fmt(r[f])}")
-        state[k] = (lv, name + " — " + LEVEL_KO[lv] + "\n" + "\n".join(tips), rk)
+            tips.append(f"{KO[f]} {fmt(r[f])} {UNIT[f]} (평소 {fmt(r.get('med_' + f))}, z {z:+.1f})" if pd.notna(z) else f"{KO[f]} {fmt(r[f])} {UNIT[f]}")
+        state[k] = (lv, f"{name}: {LEVEL_KO[lv]}\n" + "\n".join(tips), sorted(rk))
+    return state
+
+
+def machine_svg(r):
+    ranks = ae_ranks(r)
+    S = part_state(r, ranks)
+    T = 'font-family="IBM Plex Sans KR, sans-serif"'
 
     def part(k, shape):
-        lv, tip, rk = state[k]
-        return f'<g class="pt"><title>{tip}</title>{shape.format(fill=LEVEL_COLOR[lv], stroke=LEVEL_STROKE[lv])}</g>'
+        lv, tip, _ = S[k]
+        return f'<g><title>{esc(tip)}</title>{shape.format(f=FILL[lv], s=STROKE[lv], w=2.5 if lv else 1.5)}</g>'
 
-    def badge(k, x, y):
-        rk = sorted(state[k][2])
+    def tag(k, x, y):
+        rk = S[k][2]
         if not rk:
             return ""
-        txt = "".join("①②③"[i - 1] for i in rk)
-        w = 22 + 16 * (len(rk) - 1)
-        return (f'<g><rect x="{x - w / 2}" y="{y - 13}" width="{w}" height="26" rx="13" fill="#c0392b"/>'
-                f'<text x="{x}" y="{y + 6}" text-anchor="middle" font-size="17" font-weight="700" fill="#fff">{txt}</text></g>')
+        txt = "·".join(str(i) for i in rk)
+        w = 30 + 14 * (len(rk) - 1)
+        return (f'<g><rect x="{x - w / 2}" y="{y - 12}" width="{w}" height="24" rx="3" fill="{C["ink"]}"/>'
+                f'<text x="{x}" y="{y + 5}" text-anchor="middle" font-size="13" font-weight="600" fill="#fff" {T}>AE {txt}</text></g>')
 
     def label(k, x, y, anchor="middle"):
-        lv = state[k][0]
+        lv = S[k][0]
         name = PARTS[k][0]
-        return (f'<text x="{x}" y="{y}" text-anchor="{anchor}" font-size="16" font-weight="700" fill="#2b2b2a">{name}</text>'
-                f'<text x="{x}" y="{y + 19}" text-anchor="{anchor}" font-size="15" font-weight="700" fill="{LEVEL_STROKE[lv]}">{LEVEL_KO[lv]}</text>')
+        mark = ""
+        if lv:
+            dx = {"middle": -len(name) * 7.6 - 12, "start": -16}[anchor]
+            shape = (f'<path d="M{x + dx} {y - 12} l7 12 h-14 z" fill="{C["bad"]}"/>' if lv == 2 else
+                     f'<path d="M{x + dx} {y - 13} l6.5 6.5 l-6.5 6.5 l-6.5 -6.5 z" fill="{C["warn"]}"/>')
+            mark = shape
+        color = STROKE[lv] if lv else C["ink2"]
+        return mark + f'<text x="{x}" y="{y}" text-anchor="{anchor}" font-size="15" font-weight="{600 if lv else 500}" fill="{color}" {T}>{name}</text>'
 
-    # 공정 단계 띠
     chips = []
-    w_, x0 = 150, 30
+    w_, x0 = 148, 24
     for i, (sname, vs) in enumerate(STAGES):
-        lv = 0
-        for f in vs:
-            l_, _ = var_level(r, f)
-            lv = max(lv, max(l_, 1) if f in ranks else l_)
+        lv = max((max(var_level(r, f)[0], 1) if f in ranks else var_level(r, f)[0]) for f in vs)
         x = x0 + i * (w_ + 12)
-        chips.append(f'<g><title>{sname}: ' + ", ".join(KO[f] for f in vs) + f'</title><rect x="{x}" y="14" width="{w_}" height="34" rx="17" fill="{LEVEL_COLOR[lv]}" stroke="{LEVEL_STROKE[lv]}" stroke-width="{3 if lv else 1.5}"/>'
-                     f'<text x="{x + w_ / 2}" y="37" text-anchor="middle" font-size="16" font-weight="700" fill="#2b2b2a">{sname}</text></g>')
-        if i < len(STAGES) - 1:
-            chips.append(f'<path d="M{x + w_ + 2} 31 l8 0" stroke="#8a8984" stroke-width="2" marker-end="url(#ar)"/>')
-    barrel = "".join(part(f"b{i}", f'<rect x="{352 + (i - 1) * 66}" y="196" width="64" height="46" fill="{{fill}}" stroke="{{stroke}}" stroke-width="2"/>')
-                     + f'<text x="{384 + (i - 1) * 66}" y="225" text-anchor="middle" font-size="16" font-weight="700" fill="#2b2b2a">{i}</text>' for i in range(1, 7))
-    barrel_badges = "".join(badge(f"b{i}", 384 + (i - 1) * 66, 186) for i in range(1, 7))
-    cyc_lv = state["cycle"][0]
-    head = {"경보": "#d64545", "주의": "#e0a100", "정상": "#1f9d55"}.get(status, "#8a8984")
-    return f'''
-<svg viewBox="0 0 1000 440" xmlns="http://www.w3.org/2000/svg" style="width:100%;height:auto;font-family:-apple-system,'Apple SD Gothic Neo','Noto Sans KR',sans-serif">
-<defs><marker id="ar" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#8a8984"/></marker>
-<pattern id="hz" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="8" stroke="#c9c7c2" stroke-width="2"/></pattern></defs>
-<rect x="0" y="0" width="1000" height="440" rx="16" fill="#fbfaf8" stroke="{head}" stroke-width="4"/>
+        fill = {0: C["panel2"], 1: C["warn_bg"], 2: C["bad_bg"]}[lv]
+        chips.append(f'<g><title>{esc(sname + ": " + ", ".join(KO[f] for f in vs))}</title>'
+                     f'<rect x="{x}" y="12" width="{w_}" height="32" rx="4" fill="{fill}" stroke="{STROKE[lv] if lv else C["line"]}" stroke-width="{2.5 if lv else 1}"/>'
+                     f'<text x="{x + w_ / 2}" y="33" text-anchor="middle" font-size="14.5" font-weight="{600 if lv else 500}" fill="{STROKE[lv] if lv else C["ink2"]}" {T}>{i + 1}. {sname}</text></g>')
+    barrel = "".join(part(f"b{i}", f'<rect x="{352 + (i - 1) * 66}" y="196" width="64" height="44" fill="{{f}}" stroke="{{s}}" stroke-width="{{w}}"/>')
+                     + f'<text x="{384 + (i - 1) * 66}" y="223" text-anchor="middle" font-size="14" font-weight="600" fill="{C["ink2"]}" {T}>{i}</text>' for i in range(1, 7))
+    btags = "".join(tag(f"b{i}", 384 + (i - 1) * 66, 182) for i in range(1, 7))
+    blv = max(S[f"b{i}"][0] for i in range(1, 7))
+    cyc = S["cycle"][0]
+    return f'''<svg viewBox="0 0 1000 400" xmlns="http://www.w3.org/2000/svg" style="width:100%;height:auto;display:block">
 {"".join(chips)}
-<text x="30" y="76" font-size="14" fill="#6b6a66">공정 단계 (한 사이클) — 색: 그 단계 공정값이 평소와 다른 정도</text>
-<!-- 기계 몸체 -->
-<rect x="20" y="330" width="960" height="34" rx="6" fill="url(#hz)" stroke="#9a988f"/>
-<rect x="60" y="300" width="30" height="30" fill="#d9d7d1"/><rect x="900" y="300" width="30" height="30" fill="#d9d7d1"/>
-<!-- 형체부 -->
-{part("clamp", '<rect x="30" y="170" width="92" height="96" rx="8" fill="{fill}" stroke="{stroke}" stroke-width="2"/><rect x="150" y="136" width="24" height="164" fill="{fill}" stroke="{stroke}" stroke-width="2"/>')}
-<line x1="122" y1="160" x2="312" y2="160" stroke="#9a988f" stroke-width="5"/><line x1="122" y1="276" x2="312" y2="276" stroke="#9a988f" stroke-width="5"/>
-<rect x="122" y="208" width="28" height="20" fill="#b9b7b0"/>
-{label("clamp", 76, 290)}{badge("clamp", 118, 168)}
-<!-- 금형 -->
-{part("mold", '<rect x="180" y="168" width="48" height="100" fill="{fill}" stroke="{stroke}" stroke-width="2"/><rect x="230" y="168" width="48" height="100" fill="{fill}" stroke="{stroke}" stroke-width="2"/>')}
-<path d="M218 200 h22 v36 h-22 z" fill="#fbfaf8" stroke="#6b6a66" stroke-dasharray="3 2"/>
-{label("mold", 229, 112)}{badge("mold", 272, 160)}
-<rect x="284" y="136" width="24" height="164" fill="#d9d7d1" stroke="#9a988f" stroke-width="2"/>
-<!-- 노즐·실린더 -->
-<path d="M308 212 L352 204 L352 234 L308 226 z" fill="#d9d7d1" stroke="#9a988f" stroke-width="2"/>
-{barrel}{barrel_badges}
-<line x1="356" y1="219" x2="744" y2="219" stroke="#6b6a66" stroke-width="2" stroke-dasharray="10 6"/>
-<text x="550" y="272" text-anchor="middle" font-size="16" font-weight="700" fill="#2b2b2a">가열 실린더 (1구역 = 노즐 쪽)</text>
-<!-- 호퍼 -->
-{part("hopper", '<path d="M690 90 L770 90 L748 160 L712 160 z" fill="{fill}" stroke="{stroke}" stroke-width="2"/><rect x="718" y="160" width="24" height="36" fill="{fill}" stroke="{stroke}" stroke-width="2"/>')}
-{label("hopper", 802, 112, "start")}{badge("hopper", 770, 92)}
-<!-- 스크루 구동·계량 -->
-{part("screw", '<rect x="752" y="174" width="112" height="92" rx="8" fill="{fill}" stroke="{stroke}" stroke-width="2"/>')}
-<circle cx="808" cy="220" r="22" fill="none" stroke="#6b6a66" stroke-width="2"/><path d="M808 198 v44 M786 220 h44" stroke="#6b6a66"/>
-{label("screw", 808, 290)}{badge("screw", 860, 178)}
-<!-- 사출 실린더 -->
-{part("inject", '<rect x="868" y="184" width="100" height="72" rx="8" fill="{fill}" stroke="{stroke}" stroke-width="2"/>')}
-<rect x="868" y="212" width="30" height="16" fill="#b9b7b0"/>
-{label("inject", 918, 290)}{badge("inject", 964, 188)}
-<!-- 사이클 -->
-<g><title>{state["cycle"][1]}</title><rect x="860" y="96" width="118" height="46" rx="10" fill="{LEVEL_COLOR[cyc_lv]}" stroke="{LEVEL_STROKE[cyc_lv]}" stroke-width="2"/>
-<text x="919" y="114" text-anchor="middle" font-size="14" fill="#2b2b2a">사이클 시간</text><text x="919" y="134" text-anchor="middle" font-size="16" font-weight="700" fill="#2b2b2a">{fmt(r["Cycle_Time"])} s</text></g>{badge("cycle", 976, 96)}
-<text x="30" y="420" font-size="14" fill="#6b6a66">부위 색: 같은 세션 직전 30샷 대비 |z| ≥ {Z_WARN:.0f} 주의 · ≥ {Z_BAD:.0f} 이상   ①②③ = 최종 AE 경보의 원인 후보 순위   마우스를 올리면 값 표시</text>
+<rect x="20" y="318" width="960" height="30" rx="2" fill="#CBCBC6" stroke="{C["line"]}"/>
+<rect x="64" y="290" width="26" height="28" fill="#BEBEB9"/><rect x="902" y="290" width="26" height="28" fill="#BEBEB9"/>
+{part("clamp", '<rect x="30" y="168" width="92" height="94" rx="4" fill="{f}" stroke="{s}" stroke-width="{w}"/><rect x="150" y="134" width="24" height="160" fill="{f}" stroke="{s}" stroke-width="{w}"/>')}
+<line x1="122" y1="158" x2="310" y2="158" stroke="#8E8F89" stroke-width="5"/><line x1="122" y1="270" x2="310" y2="270" stroke="#8E8F89" stroke-width="5"/>
+<rect x="122" y="205" width="28" height="18" fill="#AFAFAA"/>
+{label("clamp", 76, 288)}{tag("clamp", 76, 152)}
+{part("mold", '<rect x="180" y="166" width="48" height="96" fill="{f}" stroke="{s}" stroke-width="{w}"/><rect x="230" y="166" width="48" height="96" fill="{f}" stroke="{s}" stroke-width="{w}"/>')}
+<path d="M216 198 h28 v32 h-28 z" fill="none" stroke="{C["ink3"]}" stroke-dasharray="3 2"/>
+{label("mold", 229, 122)}{tag("mold", 229, 96)}
+<rect x="284" y="134" width="24" height="160" fill="#BEBEB9" stroke="{C["eq_s"]}" stroke-width="1.5"/>
+<path d="M308 210 L352 202 L352 234 L308 226 z" fill="#BEBEB9" stroke="{C["eq_s"]}" stroke-width="1.5"/>
+{barrel}{btags}
+<line x1="356" y1="218" x2="744" y2="218" stroke="{C["ink3"]}" stroke-width="1.5" stroke-dasharray="9 6"/>
+<text x="550" y="266" text-anchor="middle" font-size="15" font-weight="{600 if blv else 500}" fill="{STROKE[blv] if blv else C["ink2"]}" {T}>가열 실린더 1–6구역 (1 = 노즐 쪽)</text>
+{part("hopper", '<path d="M690 88 L770 88 L748 158 L712 158 z" fill="{f}" stroke="{s}" stroke-width="{w}"/><rect x="718" y="158" width="24" height="38" fill="{f}" stroke="{s}" stroke-width="{w}"/>')}
+{label("hopper", 790, 112, "start")}{tag("hopper", 730, 74)}
+{part("screw", '<rect x="752" y="172" width="112" height="90" rx="4" fill="{f}" stroke="{s}" stroke-width="{w}"/>')}
+<circle cx="808" cy="217" r="21" fill="none" stroke="{C["ink3"]}" stroke-width="1.5"/><path d="M808 196 v42 M787 217 h42" stroke="{C["ink3"]}" stroke-width="1.5"/>
+{label("screw", 808, 288)}{tag("screw", 808, 158)}
+{part("inject", '<rect x="868" y="182" width="100" height="70" rx="4" fill="{f}" stroke="{s}" stroke-width="{w}"/>')}
+<rect x="868" y="209" width="30" height="16" fill="#AFAFAA"/>
+{label("inject", 918, 288)}{tag("inject", 918, 168)}
+<g><title>{esc(S["cycle"][1])}</title><rect x="852" y="84" width="128" height="50" rx="4" fill="{FILL[cyc] if cyc else C["panel2"]}" stroke="{STROKE[cyc] if cyc else C["line"]}" stroke-width="{2.5 if cyc else 1}"/>
+<text x="916" y="104" text-anchor="middle" font-size="12.5" fill="{C["ink2"]}" {T}>사이클 시간</text>
+<text x="916" y="125" text-anchor="middle" font-size="17" font-weight="600" fill="{C["ink"]}" font-family="IBM Plex Mono, monospace">{fmt(r["Cycle_Time"])} s</text></g>{tag("cycle", 916, 72)}
+<text x="24" y="382" font-size="12.5" fill="{C["ink3"]}" {T}>회색 = 정상. 색은 평소(같은 세션 직전 30샷)와 다를 때만: 호박색 마름모 = 주의(|z| ≥ 3), 빨간 삼각형 = 이상(|z| ≥ 6). 검은 태그 = 최종 AE 경보의 원인 후보 순위.</text>
 </svg>'''
+
+
+def gauge_rows(r, ranks):
+    rows = []
+    for f in FEATS:
+        lv, z = var_level(r, f)
+        if lv or f in ranks:
+            rows.append((ranks.get(f, 9), -abs(z) if pd.notna(z) else 0, f, lv, z))
+    rows.sort()
+    out = []
+    for rk, _, f, lv, z in rows[:6]:
+        med, sc, v = r.get("med_" + f), r.get("s_" + f), r[f]
+        if pd.isna(z) or pd.isna(sc) or sc <= 0:
+            continue
+        lo, hi = med - 8 * sc, med + 8 * sc
+        pos = lambda x: 100 * (min(max(x, lo), hi) - lo) / (hi - lo)
+        col = STROKE[lv] if lv else C["ink2"]
+        rank = f'<span class="rk">AE {rk}</span>' if rk < 9 else ""
+        out.append(f'''<div class="g"><div class="gh"><span class="gn">{rank}{KO[f]}</span><span class="gv" style="color:{col}">{fmt(v)}<small> {UNIT[f]}</small></span></div>
+<div class="gb"><div class="gw" style="left:{pos(med - 6 * sc)}%;width:{pos(med + 6 * sc) - pos(med - 6 * sc)}%"></div>
+<div class="gn3" style="left:{pos(med - 3 * sc)}%;width:{pos(med + 3 * sc) - pos(med - 3 * sc)}%"></div>
+<div class="gm" style="left:{pos(med)}%"></div><div class="gp" style="left:{pos(v)}%;border-top-color:{col}"></div></div>
+<div class="gf"><span>평소 {fmt(med)}</span><span>z {z:+.1f}</span></div></div>''')
+    return "".join(out) or f'<div class="empty">{icon("ok", C["ink3"], 20)}<span>모든 항목이 평소 범위 안입니다.</span></div>'
+
+
+def trend_svg(h, thr):
+    s = h["score"].tail(150).to_numpy()
+    if not len(s):
+        return ""
+    cap = 3 * thr
+    y = lambda v: 70 - 64 * min(v, cap) / cap
+    pts = " ".join(f"{6 + 988 * i / max(len(s) - 1, 1):.1f},{y(v):.1f}" for i, v in enumerate(s) if np.isfinite(v))
+    warn = h["warn"].tail(150).to_numpy()
+    dots = "".join(f'<path d="M{6 + 988 * i / max(len(s) - 1, 1) - 5:.1f} {y(min(s[i], cap)) + 4:.1f} l5 -9 l5 9 z" fill="{C["bad"]}"/>'
+                   for i in np.where(warn)[0] if np.isfinite(s[i]))
+    return f'''<svg viewBox="0 0 1000 76" preserveAspectRatio="none" style="width:100%;height:76px;display:block">
+<rect x="0" y="{y(thr):.1f}" width="1000" height="{70 - y(thr):.1f}" fill="{C["panel2"]}"/>
+<line x1="0" x2="1000" y1="{y(thr):.1f}" y2="{y(thr):.1f}" stroke="{C["bad"]}" stroke-dasharray="6 4" stroke-width="1.2"/>
+<polyline points="{pts}" fill="none" stroke="{C["ink"]}" stroke-width="1.6" vector-effect="non-scaling-stroke"/>{dots}</svg>'''
+
+
+def board_html(p, h, stt, sub, r, events, kpi, thr):
+    head_icon = {"경보": icon("alarm", C["bad"], 26, 2.2), "주의": icon("caution", C["warn"], 26, 2.2), "정상": icon("ok", C["ink3"], 26),
+                 "정지": icon("stop", C["ink3"], 26), "가동 전": icon("stop", C["ink3"], 26)}[stt]
+    head_bg = {"경보": C["bad_bg"], "주의": C["warn_bg"]}.get(stt, C["panel"])
+    head_bd = {"경보": C["bad"], "주의": C["warn"]}.get(stt, C["line"])
+    ev_html = "".join(f'<li>{icon(i_, c_, 16)}<span class="t">{ts:%H:%M:%S}</span><span>{esc(txt)}</span></li>' for ts, txt, i_, c_ in events) \
+        or f'<li class="empty">아직 기록이 없습니다.</li>'
+    k_html = "".join(f'<div class="k"><div class="kl">{esc(l_)}</div><div class="kv">{v}</div><div class="ks">{esc(s_)}</div></div>' for l_, v, s_ in kpi)
+    meta = ""
+    if r is not None:
+        rh = float(r["rh"]) if pd.notna(r["rh"]) else 0.0
+        meta = (f'<span>{icon("clock", C["ink2"], 15)} {"경보 샷" if stt == "경보" else "현재 샷"} {r["ts"]:%H:%M:%S}</span>'
+                f'<span>{icon("lot", C["ink2"], 15)} 생산지시 {esc(r["lot"])}</span>'
+                f'<span>{icon("humidity", C["ink2"], 15)} 습도 z {rh:+.1f} · 표본 ×{RH_RR ** rh:.2f}</span>')
+    body = machine_svg(r) if r is not None else '<div class="empty big">아직 가동 기록이 없습니다. 재생을 눌러 주세요.</div>'
+    ranks = ae_ranks(r) if r is not None else {}
+    return FONTS + f'''<style>
+*{{box-sizing:border-box}} body{{margin:0;font-family:'IBM Plex Sans KR',sans-serif;color:{C["ink"]};background:transparent}}
+.mono,.kv,.gv,.t{{font-family:'IBM Plex Mono',monospace}}
+.head{{display:flex;align-items:center;gap:14px;padding:12px 16px;border:1.5px solid {head_bd};background:{head_bg};border-radius:6px}}
+.hl{{font-size:19px;font-weight:700}} .hs{{font-size:13.5px;color:{C["ink2"]};margin-top:2px}}
+.meta{{margin-left:auto;display:flex;gap:18px;font-size:13px;color:{C["ink2"]};flex-wrap:wrap;justify-content:flex-end}}
+.kpis{{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin:10px 0}}
+.k{{background:{C["panel"]};border:1px solid {C["line"]};border-radius:6px;padding:9px 12px}}
+.kl{{font-size:12.5px;color:{C["ink2"]}}} .kv{{font-size:24px;font-weight:600;margin-top:2px}} .ks{{font-size:12px;color:{C["ink3"]}}}
+.grid{{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}}
+.pn{{background:{C["panel"]};border:1px solid {C["line"]};border-radius:6px;padding:12px}}
+.pt{{font-size:13.5px;font-weight:600;color:{C["ink2"]};margin:0 0 8px;display:flex;align-items:center;gap:6px}}
+ul{{list-style:none;margin:0;padding:0}} li{{display:flex;gap:8px;align-items:flex-start;font-size:13px;padding:6px 0;border-bottom:1px solid #D2D2CD}}
+li .t{{color:{C["ink2"]};font-size:12.5px;flex:none}}
+.g{{padding:8px 0 10px;border-bottom:1px solid #D2D2CD}} .gh{{display:flex;justify-content:space-between;align-items:baseline;font-size:13.5px}}
+.gv{{font-size:16px;font-weight:600}} .gv small{{font-size:11px;color:{C["ink3"]};font-weight:500}}
+.rk{{background:{C["ink"]};color:#fff;font-size:11px;padding:1px 5px;border-radius:3px;margin-right:6px}}
+.gb{{position:relative;height:14px;margin-top:7px;background:{C["panel2"]};border:1px solid #C9C9C4;border-radius:2px}}
+.gw{{position:absolute;top:0;bottom:0;background:#DADAD5}} .gn3{{position:absolute;top:0;bottom:0;background:#BDBDB8}}
+.gm{{position:absolute;top:-3px;bottom:-3px;width:1.5px;background:{C["ink3"]}}}
+.gp{{position:absolute;top:-9px;width:0;height:0;margin-left:-7px;border-left:7px solid transparent;border-right:7px solid transparent;border-top:10px solid}}
+.gf{{display:flex;justify-content:space-between;font-size:11.5px;color:{C["ink3"]};margin-top:4px}}
+.empty{{display:flex;gap:8px;align-items:center;color:{C["ink3"]};font-size:13px;padding:8px 0}} .big{{padding:80px 0;justify-content:center}}
+.tr{{margin-top:8px}} .trl{{display:flex;justify-content:space-between;font-size:12px;color:{C["ink3"]};margin-bottom:2px}}
+</style>
+<div class="head">{head_icon}<div><div class="hl">{LINES[p]} · {stt}</div><div class="hs">{esc(sub)}</div></div><div class="meta">{meta}</div></div>
+<div class="kpis">{k_html}</div>
+<div class="pn">{body}
+  <div class="tr"><div class="trl"><span>최종 AE 경보 점수 — 최근 150샷</span><span>빨간 점선 = 경보선 {thr:.2f} · 삼각형 = 경보</span></div>{trend_svg(h, thr)}</div></div>
+<div class="grid">
+ <div class="pn"><div class="pt">{icon("inspect", C["ink2"], 15)}지금 확인할 항목</div><div class="gg">{gauge_rows(r, ranks) if r is not None else ""}</div>
+  <div class="gf" style="margin-top:8px"><span>짙은 띠 = 평소 범위(±3), 옅은 띠 = ±6, 세로선 = 평소값, 삼각형 = 현재값</span></div></div>
+ <div class="pn"><div class="pt">{icon("activity", C["ink2"], 15)}경보·이벤트 기록</div><ul>{ev_html}</ul></div>
+</div>'''
 
 
 data, THR = load()
@@ -237,12 +365,12 @@ st.session_state.setdefault("results", {})
 st.session_state.setdefault("playing", False)
 
 with st.sidebar:
-    st.header("운영 설정")
+    st.subheader("운영 설정")
     startup_n = st.slider("기동·교체 후 검사 샷 수", 0, 60, 30, 5)
     rand_pct = st.slider("표본 검사 기본 비율 (%)", 0.0, 5.0, 1.0, 0.5, help="그날 습도 z만큼 × 1.30^z 배로 조정")
-    show_label = st.toggle("실제 라벨 보기 (검증용)", False, help="재생 데이터에 기록된 실제 불량 표시. 현장 운영에서는 끔")
+    show_label = st.toggle("실제 라벨 보기 (검증용)", False, help="재생 데이터에 기록된 실제 불량. 현장 운영에서는 끔")
     st.divider()
-    st.caption(f"경보 모델: 팀 최종 AE (배포 설정)\n\n경보선: CN7 {THR['CN7']:.2f} · RG3 {THR['RG3']:.2f}")
+    st.caption(f"경보 모델: 팀 최종 AE (배포 설정) · 경보선 CN7 {THR['CN7']:.2f} · RG3 {THR['RG3']:.2f}")
     st.caption("데이터: CN7·RG3 실측 공정 흐름 재생 (2020-03 ~ 2020-11)")
 
 for p in data:
@@ -255,8 +383,10 @@ dsum = dsum[dsum["shots"] >= 200]
 d_labels = {d: f"{d:%Y-%m-%d} · {r.lines} · {r.shots:,}샷 · 경보 {r.warns}" + (f" · 라벨 불량 {r.bad}" if show_label and r.bad else "")
             for d, r in dsum.iterrows()}
 
-top = st.columns([3, 3, 2, 2])
-top[0].markdown("### 🚨 사출 공정 경보 콘솔")
+top = st.columns([3.2, 3, 2, 1.8], vertical_alignment="bottom")
+top[0].markdown(f"<div style='display:flex;align-items:center;gap:10px'>{icon('activity', C['ink'], 26, 2.2)}"
+                f"<div><div style='font-size:22px;font-weight:700'>사출 공정 경보 콘솔</div>"
+                f"<div style='font-size:13px;color:{C['ink2']}'>실측 흐름 재생 · 최종 AE 경보 · 운영 규칙 검사</div></div></div>", unsafe_allow_html=True)
 day = top[1].selectbox("운영일", list(d_labels), index=list(d_labels).index(dsum.eval("warns + 5 * bad").idxmax()), format_func=d_labels.get)
 speed = top[2].select_slider("재생 속도", [30, 60, 180, 600, 1800], value=180, format_func=lambda x: f"×{x}")
 today = {p: g[g["date"] == day] for p, g in data.items()}
@@ -265,17 +395,16 @@ t1 = max(g["ts"].max() for g in today.values() if len(g))
 if st.session_state.get("day") != day:
     st.session_state.update(day=day, clock=t0 + pd.Timedelta(minutes=30), playing=False)
 with top[3]:
-    st.write("")
     b = st.columns(3)
-    if b[0].button("⏸" if st.session_state.playing else "▶", use_container_width=True, help="재생 / 일시정지"):
+    if b[0].button("", icon=":material/pause:" if st.session_state.playing else ":material/play_arrow:", use_container_width=True, help="재생 / 일시정지"):
         st.session_state.playing = not st.session_state.playing
         st.rerun()
-    if b[1].button("⏭", use_container_width=True, help="다음 경보로 이동"):
+    if b[1].button("", icon=":material/skip_next:", use_container_width=True, help="다음 경보로 이동"):
         nxt = [g.loc[(g["ts"] > st.session_state.clock) & g["warn"], "ts"].min() for g in today.values() if len(g)]
         nxt = [x for x in nxt if pd.notna(x)]
         if nxt:
             st.session_state.clock = min(nxt) + pd.Timedelta(seconds=1)
-    if b[2].button("⏮", use_container_width=True, help="그날 처음으로"):
+    if b[2].button("", icon=":material/first_page:", use_container_width=True, help="그날 처음으로"):
         st.session_state.clock = t0
 
 
@@ -284,13 +413,13 @@ def line_status(p, h, clock):
         return "가동 전", "오늘 아직 생산 기록 없음", None
     cur = h.iloc[-1]
     if (clock - cur["ts"]).total_seconds() > 1800:
-        return "정지", f"마지막 샷 {cur['ts']:%H:%M}", cur
+        return "정지", f"마지막 샷 {cur['ts']:%H:%M} 이후 생산 기록 없음", cur
     w = h[h["warn"]].tail(1)
     if len(w) and w.index[0] >= h.index[-3]:
-        return "경보", "검사 필요 — 그림의 ①②③ 부위부터 점검", w.iloc[0]
+        return "경보", "그 샷과 다음 2샷 검사 · 그림에 표시된 부위부터 점검", w.iloc[0]
     if cur["since_restart"] < startup_n:
-        return "주의", f"{cur['restart_kind']} 후 {int(cur['since_restart']) + 1}샷째 (검사 구간 {startup_n}샷)", cur
-    return "정상", f"점수 {cur['score']:.2f} / 경보선 {THR[p]:.2f}" if pd.notna(cur["score"]) else "세션 초반 (기준 샷 모으는 중)", cur
+        return "주의", f"{cur['restart_kind']} 후 {int(cur['since_restart']) + 1}샷째 — 검사 구간 {startup_n}샷", cur
+    return "정상", (f"경보 점수 {cur['score']:.2f} / 경보선 {THR[p]:.2f}" if pd.notna(cur["score"]) else "세션 초반 — 기준 샷을 모으는 중"), cur
 
 
 @st.fragment(run_every=1.0 if st.session_state.playing else None)
@@ -300,74 +429,49 @@ def live():
         if st.session_state.clock >= t1:
             st.session_state.playing = False
     clock = st.session_state.clock
-    st.progress(float((clock - t0) / max(t1 - t0, pd.Timedelta(seconds=1))), text=f"현재 시각 {clock:%Y-%m-%d %H:%M:%S}")
-
     info = {p: (g[g["ts"] <= clock],) + line_status(p, g[g["ts"] <= clock], clock) for p, g in today.items()}
-    cards = st.columns(len(info))
-    for col, (p, (h, stt, sub, _)) in zip(cards, info.items()):
-        pend = sum(1 for k in h.loc[h["insp"] != "", "ts"] if st.session_state.results.get(f"{p}|{k}", "대기") == "대기")
-        col.markdown(f'<div class="card"><div class="dot" style="background:{LAMP[stt]}"></div><div><div class="ct">{LINES[p]} · {stt}</div>'
-                     f'<div class="cs">{sub} · 오늘 {len(h):,}샷 · 경보 {int(h["warn"].sum())} · 검사 대기 {pend}</div></div></div>', unsafe_allow_html=True)
-    live_lines = [p for p in today if len(info[p][0])]
-    if not live_lines:
-        st.info("아직 가동 중인 라인이 없습니다. ▶로 재생하세요.")
-        return
-    default = next((p for p in live_lines if info[p][1] == "경보"), live_lines[0])
-    p = st.radio("설비", live_lines, index=live_lines.index(default), format_func=LINES.get, horizontal=True, label_visibility="collapsed")
+    opts = list(info)
+    default = next((p for p in opts if info[p][1] == "경보"), next((p for p in opts if len(info[p][0])), opts[0]))
+    c1, c2 = st.columns([3, 2], vertical_alignment="center")
+    p = c1.segmented_control("라인", opts, default=default, format_func=LINES.get, key=f"line_{day}", label_visibility="collapsed") or default
+    others = " · ".join(f"{LINES[q]} {info[q][1]}" for q in opts if q != p)
+    c2.markdown(f"<div style='text-align:right;font-size:13px;color:{C['ink2']}'>{others} &nbsp; "
+                f"<span style='font-family:IBM Plex Mono,monospace;font-size:15px;color:{C['ink']}'>{clock:%Y-%m-%d %H:%M:%S}</span></div>",
+                unsafe_allow_html=True)
     h, stt, sub, r = info[p]
-    mid = st.container()
-    with mid:
-        if r is not None:
-            when = f"{'경보 샷' if stt == '경보' else '현재 샷'} {r['ts']:%H:%M:%S} · 생산지시 {r['lot']} · 습도 z {float(r['rh']) if pd.notna(r['rh']) else 0:+.1f}"
-            st.caption(when)
-            components.html(machine_svg(r, stt), height=470)
-    side, side2 = st.columns([3, 2])
-    with side:
-        st.markdown("**지금 확인할 것**")
-        if r is not None:
-            ranks = ae_ranks(r)
-            rows = []
-            for f in FEATS:
-                lv, z = var_level(r, f)
-                if lv or f in ranks:
-                    part = next(PARTS[k][0] for k in PARTS if f in PARTS[k][1])
-                    rows.append({"순위": "①②③"[ranks[f] - 1] if f in ranks else "", "부위": part, "항목": KO[f],
-                                 "현재": fmt(r[f]), "평소": fmt(r.get("med_" + f)), "z": round(z, 1) if pd.notna(z) else None, "_o": (ranks.get(f, 9), -abs(z) if pd.notna(z) else 0)})
-            if rows:
-                R = pd.DataFrame(rows).sort_values("_o", key=lambda s: s.map(lambda t: t)).drop(columns="_o")
-                st.dataframe(R, hide_index=True, use_container_width=True, height=min(38 * (len(R) + 1), 320))
-            else:
-                st.success("모든 부위가 평소 범위 안입니다.")
-        ev = []
-        for q, (hh, *_rest) in info.items():
-            for _, rr in hh[hh["warn"]].iterrows():
-                ev.append((rr["ts"], f"🔴 {LINES[q]} 경보"))
-            for _, rr in hh[hh["order"]].iterrows():
-                ev.append((rr["ts"], f"🟡 {LINES[q]} 생산지시 교체"))
-            for _, rr in hh[hh["cold"]].iterrows():
-                ev.append((rr["ts"], f"🟡 {LINES[q]} 냉간 기동"))
-    with side2:
-        st.markdown("**최근 이벤트**")
-        if ev:
-            for ts, txt in sorted(ev, reverse=True)[:8]:
-                st.markdown(f"<div class='cs'>{ts:%H:%M:%S} · {txt}</div>", unsafe_allow_html=True)
-        else:
-            st.caption("아직 없음")
+    pend = sum(1 for k in h.loc[h["insp"] != "", "ts"] if st.session_state.results.get(f"{p}|{k}", "대기") == "대기")
+    ct = h["Cycle_Time"].tail(1)
+    kpi = [("오늘 생산", f"{len(h):,}", "샷"),
+           ("경보", f"{int(h['warn'].sum())}", f"경보선 {THR[p]:.2f}"),
+           ("검사 대기", f"{pend}", "샷 · 아래 대기열"),
+           ("검사율", f"{100 * (h['insp'] != '').mean():.1f}%" if len(h) else "—", "운영 규칙 기준"),
+           ("사이클 시간", f"{fmt(ct.iloc[0])} s" if len(ct) else "—", f"평소 {fmt(r.get('med_Cycle_Time'))} s" if r is not None else "")]
+    events = []
+    for _, rr in h[h["warn"]].iterrows():
+        events.append((rr["ts"], "경보 — AE 원인 후보: " + ", ".join(KO.get(rr.get(f"cause_{j}"), "") for j in (1, 2) if pd.notna(rr.get(f"cause_{j}"))),
+                       "alarm", C["bad"]))
+    for _, rr in h[h["order"]].iterrows():
+        events.append((rr["ts"], f"생산지시 교체 → {startup_n}샷 검사", "lot", C["warn"]))
+    for _, rr in h[h["cold"]].iterrows():
+        events.append((rr["ts"], f"냉간 기동 → {startup_n}샷 검사", "restart", C["warn"]))
+    for _, rr in h[h["stop"]].iterrows():
+        events.append((rr["ts"], "30분 이상 정지 후 재가동", "stop", C["ink3"]))
+    events = sorted(events, key=lambda e: e[0], reverse=True)[:9]
+    components.html(board_html(p, h, stt, sub, r, events, kpi, THR[p]), height=1240, scrolling=False)
     if st.session_state.playing:
-        st.caption("재생 중입니다. 검사 결과를 입력하려면 ⏸ 일시정지하세요.")
+        st.caption("재생 중입니다. 검사 결과를 입력하려면 일시정지하세요.")
 
 
 live()
 
-# ---------------------------------------------------------------- 검사 대기열
 clock = st.session_state.clock
-with st.expander("검사 대기열 · 결과 입력", expanded=not st.session_state.playing):
+with st.expander("검사 대기열 · 결과 입력", expanded=not st.session_state.playing, icon=":material/fact_check:"):
     q = []
     for p, g in today.items():
         for _, r in g[(g["ts"] <= clock) & (g["insp"] != "")].iterrows():
             key = f"{p}|{r['ts']}"
             row = {"key": key, "시각": r["ts"], "라인": LINES[p], "사유": r["insp"], "우선": PRIORITY[r["insp"]],
-                   "점검 부위(AE)": " · ".join(f"{'①②③'[j - 1]} {KO.get(r[f'cause_{j}'], '')}" for j in (1, 2, 3)) if r["insp"] == "모델 경보" and pd.notna(r.get("cause_1")) else "",
+                   "점검 부위 (AE 순위)": " · ".join(f"{j}. {KO.get(r[f'cause_{j}'], '')}" for j in (1, 2, 3)) if r["insp"] == "모델 경보" and pd.notna(r.get("cause_1")) else "",
                    "검사 결과": st.session_state.results.get(key, "대기")}
             if show_label:
                 row["실제 라벨"] = (r["reason"] if isinstance(r["reason"], str) else "불량") if r["y"] == 1 else ("양품" if r["y"] == 0 else "라벨 없음")
@@ -395,18 +499,20 @@ with st.expander("검사 대기열 · 결과 입력", expanded=not st.session_st
             if changed:
                 st.rerun()
         log = pd.DataFrame([{"라인": k.split("|")[0], "시각": k.split("|")[1], "검사 결과": v} for k, v in st.session_state.results.items() if v != "대기"])
-        st.download_button("검사 기록 내보내기 (CSV)", log.to_csv(index=False).encode("utf-8-sig"), f"inspection_{day}.csv", "text/csv", disabled=log.empty)
+        st.download_button("검사 기록 내보내기 (CSV)", log.to_csv(index=False).encode("utf-8-sig"), f"inspection_{day}.csv", "text/csv",
+                           disabled=log.empty, icon=":material/download:")
     else:
         st.caption("아직 검사 대상이 없습니다.")
 
-with st.expander("이 화면의 규칙과 근거"):
+with st.expander("이 화면의 규칙과 근거", icon=":material/info:"):
     st.markdown(f"""
-- **기계 그림의 색:** 각 공정값을 같은 세션 직전 30샷과 비교한 로버스트 z입니다(|z| ≥ {Z_WARN:.0f} 주의, ≥ {Z_BAD:.0f} 이상). 24개 공정값을 모두 부위에 연결했습니다.
+- **화면 원칙 (ISA-101 고성능 HMI):** 정상은 회색으로 두고, 평소와 다를 때만 색을 씁니다. 호박색 마름모는 주의, 빨간 삼각형은 이상입니다. 색과 모양을 함께 써서 색각 이상이 있어도 구분됩니다.
+- **부위 판정:** 각 공정값을 같은 세션 직전 30샷과 비교한 로버스트 z입니다(|z| ≥ {Z_WARN:.0f} 주의, ≥ {Z_BAD:.0f} 이상). 24개 공정값을 모두 부위에 연결했습니다.
   - 형체부: 형체 시간·형개 위치 / 금형: 금형 온도 3·4 / 실린더 1~6구역: 구역 온도 / 호퍼: 호퍼 온도
-  - 스크루 구동·계량: 계량 시간·위치, 스크루 회전수, 배압, 쿠션 위치 / 사출 실린더: 사출 속도·압력, 절환 압력, 사출·충전 시간
-- **경보:** 팀 최종 AE(배포 설정)의 같은 세션 기준 비율이 경보선(holdout 99.5% 분위)을 넘으면 경보입니다. AE가 꼽은 원인 후보 변수의 부위에 ①②③을 붙입니다. 그 샷과 다음 2샷을 검사합니다.
+  - 스크루·계량: 계량 시간·위치, 스크루 회전수, 배압, 쿠션 위치 / 사출 실린더: 사출 속도·압력, 절환 압력, 사출·충전 시간
+- **경보:** 팀 최종 AE(배포 설정)의 같은 세션 기준 비율이 경보선(holdout 99.5% 분위)을 넘으면 경보입니다. AE가 꼽은 원인 후보 변수의 부위에 검은 태그로 순위를 붙입니다. 그 샷과 다음 2샷을 검사합니다.
 - **기동·교체 후 검사:** 2시간 이상 정지 후 재가동하거나 생산지시가 바뀌면 이후 {startup_n}샷을 검사합니다(교체 직후 50샷에 공정 급변의 42%).
 - **습도 가중 표본:** 기본 {rand_pct:.1f}% × 1.30^습도z (다른 제품 694로트에서 습도 1SD당 불량 1.30배).
 - **근거:** 이 검사 규칙은 시뮬레이터 시험장에서 같은 검사량 무작위보다 +13~19%p 더 찾았습니다(하한 +7.6%p, '분석·실험 보고서' 페이지).
-- **주의:** 색과 ①②③은 점검 순서 제안입니다. 원인을 확정하지 않습니다. 가스 불량은 공정값에 흔적이 거의 없어 그림에 드러나지 않을 수 있습니다.
+- **주의:** 색과 순위는 점검 순서 제안이며 원인을 확정하지 않습니다. 가스 불량은 공정값에 흔적이 거의 없어 그림에 드러나지 않을 수 있습니다.
 """)
