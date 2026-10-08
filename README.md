@@ -2,40 +2,54 @@
 
 사출이 끝난 CN7·RG3 샷 중 **어떤 것을 먼저 검사할지** 순위를 매기는 과제입니다. 이 레포에는 **데이터(`dataset/`)와 전처리·평가 분할·평가·병합데이터셋·가상 사출기(보고서 4장) 코드, 문서**가 같이 있어서 clone 후 바로 재현됩니다. 생성 결과(`outputs/`)만 올리지 않습니다.
 
-## 환경 준비
+## 요약
 
-Python 3.13.5에서 실행을 확인했습니다. 레포 폴더에서 가상환경을 만들고 패키지를 설치합니다.
+- **최종 모델:** 제품별 샷 단위 오토인코더(정상 공정을 학습해 재구성 오차로 점수화, 라벨은 설정 선택에만 사용). 순위 모델은 CN7 15개 변수(온도 제외)·RG3 24개 변수, 둘 다 제공 기간 전체로 학습. 자세한 구성은 `docs/08_autoencoder.md` 5절.
+- **제출 결과 파일:** `python run_final.py` → `outputs/final/predictions_external_shots.csv` (샷별 검사 순위·실시간 검사·경보·구간별 불량률).
+- **외삽 최종 확인** (10/27~11/06, 자체 테스트셋, 모델 선택에 쓰지 않음):
+  - CN7: 불량 6샷 중 5샷이 그날 상위 10% 검사 대상에 들어감.
+  - RG3: 불량 7샷 중 상위 10% 0샷, 20% 1샷. 공정 데이터만으로는 RG3 불량을 선별할 근거가 없다는 분석과 운영 제안은 `docs/09_rg3_detection_limits.md`.
+- **한계:** 외삽 불량이 CN7 6샷·RG3 7샷(사건 4건)뿐이라 일반화 근거로는 부족합니다. CN7 경보 모델 기준 완화, 불량률 대응표의 단조 병합, 세션 초반 표시(`startup_window`)는 결과를 본 뒤 정한 것이라 해당 외삽 수치는 독립 검증이 아닙니다(`docs/08` 5절).
 
-```bash
-python -m venv .venv
-source .venv/Scripts/activate   # Windows Git Bash (PowerShell: .venv\Scripts\Activate.ps1, cmd: .venv\Scripts\activate.bat, macOS·Linux: source .venv/bin/activate)
-pip install torch --index-url https://download.pytorch.org/whl/cpu   # (선택) GPU 없으면 CPU 버전 torch 먼저
-pip install -r requirements.txt
-```
-
-- `torch`는 오토인코더(`run_autoencoder.py`, `run_final.py`, `run_shap.py`)와 가상 사출기(`run_world.py`, `run_factors.py`, `run_simulator.py`)에, `shap`은 `run_shap.py`에, `scipy`·`statsmodels`는 가상 사출기(`run_world.py`, `run_factors.py`, `run_simulator.py`)에만 필요합니다. 전처리·분할·`run_eval.py`만 돌릴 때는 없어도 됩니다.
-- PowerShell에서 `Activate.ps1`이 실행 정책 때문에 막히면 `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`를 한 번 실행합니다.
+| 보고서 | 실행 | 문서 |
+|---|---|---|
+| 1장 데이터·전처리·EDA | `run_preprocess.py`, `run_splits.py`, `run_1_figures.py` | `docs/01~02` |
+| 2장 예측모델 개발·성능평가 | `run_eval.py`(2.1~2.2 기준 모델), `run_autoencoder.py`(2.3 설정 선택), `run_final.py`(2.6~2.7 최종 모델·외삽 확인) | `docs/03`, `docs/08` |
+| 3장 영향요인·오류분석 | `run_shap.py` | `docs/08` 5절(SHAP 해석), `docs/09` |
+| 4장 가상 사출기·현장 활용 | `run_world.py`, `run_factors.py`, `run_simulator.py` | `docs/10` |
 
 ## 실행
 
-모든 명령은 레포 폴더(`README.md`가 있는 곳)에서 실행합니다. 위에서부터 순서대로 돌리면 됩니다. 앞 단계의 `outputs/`를 다음 단계가 읽습니다. 각 스크립트의 옵션은 `--help`로 볼 수 있습니다.
+모든 명령은 레포 폴더(`README.md`가 있는 곳)에서 실행합니다. 앞 단계의 `outputs/`를 다음 단계가 읽으므로 각 묶음 안에서는 위에서부터 순서대로 돌립니다. 옵션이 있는 스크립트(`run_eval.py`, `run_final.py`, `run_world.py`, `run_simulator.py`, `build_merged.py`)만 `--help`로 옵션을 볼 수 있고, 나머지는 인자 없이 바로 실행됩니다(`--help`를 줘도 실행이 시작되니 주의).
+
+**① 필수: 전처리 → 평가 → 최종 모델** (보고서 2장, 합계 약 5~15분)
 
 ```bash
 python run_preprocess.py   # 전처리 → outputs/data/
 python run_splits.py       # 평가 분할 3종 → outputs/splits/
-python run_1_figures.py    # (보고서 1장) EDA 그림 8장 + 변수 순위 표(fig_1.5.4_variable_ranking.csv) → outputs/figures/
 python run_eval.py         # LightGBM·CatBoost·RF 보간 평가 + 외삽 확인 + 판정 분할 표 → outputs/eval/ (약 1분)
+python run_final.py        # 최종 모델: 입력 검문 + 불량률 대응표 + AE 학습·저장 + 외삽 기간 예측 파일 → outputs/final/ (약 3~10분)
+```
+
+**② 선택: 보고서 1~3장 근거·해석** (① 다음에 실행)
+
+```bash
+python run_1_figures.py    # (보고서 1장) EDA 그림 8장 + 변수 순위 표(fig_1.5.4_variable_ranking.csv) → outputs/figures/
+python run_autoencoder.py  # (2.3) 샷 단위 오토인코더 설정 선택 과정: 보간으로 선택 + 외삽 확인 → outputs/autoencoder/ (8코어 약 15분)
+python run_shap.py         # (3장) 최종 순위 모델 SHAP → outputs/shap/ (run_final.py가 저장한 모델을 읽음)
 python run_eval.py --drop-rpm   # (보조) Average_Screw_RPM 제외 23개 입력으로 같은 평가 → outputs/eval_no_rpm/
 python run_eval.py --models 이름,이름   # (실험) src/models.VARIANTS에 등록한 모델만 골라 평가 → outputs/eval_variants/
-python run_autoencoder.py  # 샷 단위 오토인코더(PyTorch): 보간으로 설정 선택 + 외삽 확인 → outputs/autoencoder/ (8코어 약 15분)
-python run_final.py        # 최종 모델: 입력 검문 + 불량률 대응표 + AE 학습·저장 + 외삽 기간 예측 파일 → outputs/final/ (약 10분)
 python run_final.py --target provided   # (점수 확인) 제공 라벨 기간 샷을 예측. 학습에 쓴 기간이라 성능 근거는 아님
-python run_shap.py         # (해석) 최종 순위 모델 SHAP → outputs/shap/
-python build_merged.py     # (선택) 병합데이터셋: 대회 파일 + 원본 메타 열, 외삽셋 → outputs/merged/
-python run_world.py        # (보고서 4장) 정상 공정값 월드 모델: 같은 공장 사출기 13대로 학습 + 현실성 판정 → outputs/world/ (학습 수 시간, 체크포인트가 있으면 건너뜀)
+python build_merged.py     # 병합데이터셋: 대회 파일 + 원본 메타 열, 외삽셋 → outputs/merged/
+```
+
+**③ 선택: 보고서 4장 가상 사출기** (`run_preprocess.py`, `run_splits.py` 다음에 실행. 학습에 수 시간)
+
+```bash
+python run_world.py        # 정상 공정값 월드 모델: 같은 공장 사출기 13대로 학습 + 현실성 판정 → outputs/world/ (학습 수 시간, 체크포인트가 있으면 건너뜀)
 python run_world.py --retrain   # 결과·체크포인트가 있어도 공정 흐름 통합부터 다시 만들고 학습
-python run_factors.py      # (보고서 4장) 공정값 밖 요인: 습도 로트 위험, 생산지시 교체 직후 급변, 물리식 회귀 → outputs/factors/
-python run_simulator.py    # (보고서 4장) 가상 사출기: history matching → 모델 적용·검사 정책 → 실측 전이 → 센서 → 경보 규칙 → outputs/simulator/
+python run_factors.py      # 공정값 밖 요인: 습도 로트 위험, 생산지시 교체 직후 급변, 물리식 회귀 → outputs/factors/
+python run_simulator.py    # 가상 사출기: history matching → 모델 적용·검사 정책 → 실측 전이 → 센서 → 경보 규칙 → outputs/simulator/
 python run_simulator.py --step calibrate --step testbed   # 고른 단계만 실행 (calibrate|realism|testbed|recall|transfer|regime|sensors|rules, 절별 결과는 docs/10)
 python run_simulator.py --recalibrate   # 제품 프로필·history matching 결과가 있어도 다시 계산 (프로세스 8개 고정, 8코어 약 1시간)
 ```
@@ -45,9 +59,7 @@ python run_simulator.py --recalibrate   # 제품 프로필·history matching 결
 
 - **데이터 위치:** 레포 안 `dataset/`을 기본으로 씁니다(환경변수 `MFG_DATA_DIR` → 레포 안 `dataset/` → 레포 옆 `../dataset/` 순서). GitHub 100MB 제한 때문에 `unlabeled_data.csv`는 `.csv.gz`로만 올라가 있고, 코드가 압축본을 그대로 읽습니다(`src/config.data_file`).
 - **필요한 파일:** KAMP 원본 `labeled_data.csv`, `unlabeled_data.csv`, `moldset_labeled.csv`와 대회 파일 `moldset_{labeled,unlabeled}_{cn7,rg3}.csv`. 대회 규정상 원본 사용이 허용됨을 확인했습니다.
-- **보고서 4장만 쓰는 외부 데이터** (레포 `dataset/external/`에 포함):
-  - `weather/ulsan_2020_hourly.csv`: 울산 2020년 시간별 기상(습도). 외부 요소 테이블과 습도 로트 위험에 사용(`src/world/factors.py`)
-  - `kamp56/data/InjectionMolding_Raw_Data.csv.gz`: KAMP의 다른 사출성형 데이터셋. 월드 모델 v9·v10에서 처음 보는 설비의 가동 시작 구간에 사용(`src/world/v9.py`). 설명은 같은 폴더 `guidebook.txt`
+- **외부 데이터:** 대회 제공 데이터 밖의 자료는 보고서 4장에만 쓰고, 아래 "외부 데이터 출처"에 사유·방법·출처를 적었습니다.
 - **실행 시 하는 일:**
   - 대회 파일과 원본의 연결을 검증합니다.
   - 단계별로 행을 제외하고, 그 수를 출력합니다.
@@ -104,7 +116,7 @@ python run_simulator.py --recalibrate   # 제품 프로필·history matching 결
 | 구간 | 내용 | 용도 |
 |---|---|---|
 | 보간 | 대회 제공 라벨 파일에 원본을 붙인 것(제공 기간). 2,393행 / 1,197샷, 불량 샷 39 | 학습·분할 3종·모델 선택 |
-| 외삽 | 원본에만 있는 10/27~11/06. 2,837행 / 1,427샷, 불량 샷 13 | 최종 확인만. 이 점수로 아무것도 고르지 않음 |
+| 외삽 | 원본에만 있는 10/27~11/06. 2,837행 / 1,427샷, 불량 샷 13 | 최종 확인만. 모델·입력·기본 설정은 이 점수로 고르지 않음. 예외로 결과를 본 뒤 정한 운영 규칙 3가지는 `docs/08` 5절에 표시 |
 | 비라벨 | 대회 비라벨 파일(정제 후 20,803샷) | 오탐률·드리프트 점검, 비지도 학습 |
 
 > 외삽셋은 **대회 제공 데이터가 아니라, 우리가 KAMP 원본에서 따로 가져온 자체 테스트셋**입니다. 그래서 외삽셋 사정(정밀도, 불량 구성 등) 때문에 대회 제공 데이터의 전처리·입력 열을 바꾸지 않습니다. 외삽셋에 맞춰야 할 점이 있으면 기본 설정은 그대로 두고 보조 결과(예: `--drop-rpm`)로 따로 보고합니다.
@@ -113,7 +125,7 @@ python run_simulator.py --recalibrate   # 제품 프로필·history matching 결
 
 | 문제 | 처리 |
 |---|---|
-| 평균 RPM이 2020-10-28 전후로 ×10 다르게 기록됨 | 이전 값 ÷10 (근거 확정: 보정 후 평균 < 최대). 보간 데이터는 모두 10/28 이전이라 학습 결과에는 영향이 없고, 외삽셋(10/29 이후 기록)과 단위를 맞추는 역할. 이 열은 기본 입력에 남기되, 뺀 결과도 `--drop-rpm`으로 따로 보고 |
+| 평균 RPM이 2020-10-28 전후로 ×10 다르게 기록됨 | 이전 값 ÷10 (근거 확정: 보정 후 평균 < 최대). 보간 데이터는 모두 10/28 이전이라 학습 결과에는 영향이 없고, 외삽셋(10/29 이후 기록)과 단위를 맞추는 역할. **다만 보정 후에도 10/29 이후는 기록 형식이 달라** 오토인코더 원래 점수가 전부 높아집니다. 그래서 외삽의 실시간 검사·경보는 원래 점수의 절대 위치가 아니라 같은 세션 최근 샷 대비 비율로 판정합니다(`docs/08` 3·5절). 이 열은 기본 입력에 남기되, 뺀 결과도 `--drop-rpm`으로 따로 보고 |
 | 배압 평균 > 최대 | 단위 문제 아님. 값은 그대로 입력에 쓰고, 파생 변수는 금지 |
 | 배럴 T1·금형 T3·T4 동시 0인 행 | 결측이 아니라 **다른 기록 흐름** → 제외하고 `set_aside/`에 보관 |
 | 품목명과 다른 금형 세팅(X1~X4 등) | 제외하고 `set_aside/`에 보관 |
@@ -146,7 +158,18 @@ from src import metrics as M
 summary = M.summarize(fold_df, preds)   # Recall@10/20/50%, 95% CI, 사건 Recall, Lift, AP, AUROC, 순열 p
 ```
 
-## 아직 올리지 않은 것
+## 외부 데이터 출처
+
+대회 제공 데이터 밖의 자료는 아래 두 가지이며, 보고서 4장(가상 사출기·현장 활용)에만 씁니다. 1~3장의 학습·평가·최종 모델에는 쓰지 않습니다. 모두 공개 데이터이고 레포 `dataset/external/`에 포함되어 있습니다.
+
+| 데이터 | 활용 사유 | 활용 방법 | 출처 |
+|---|---|---|---|
+| 울산 2020년 시간별 기상 (`weather/ulsan_2020_hourly.csv`, 원본 응답 `.json`) | 공정값 밖 요인인 습도가 로트 불량률과 관련 있는지 보기 위해 (보고서 4.1③) | 이슬점·상대습도·기온을 샷 시각(시 단위)에 붙여 외부 요소 테이블을 만들고, 습도 1표준편차당 로트 불량 상대위험을 Poisson 회귀로 추정(`src/world/factors.py`, `src/world/lot_risk.py`). 공장 위치는 가이드북에 없어 울산으로 가정(수행기관 UNIST, 같은 변수명을 쓴 Jung et al. 2021의 '울산 사출 업체') | Open-Meteo Historical Weather API (재분석 자료, https://open-meteo.com/en/docs/historical-weather-api), 위도 35.536·경도 129.281, 2020년 시간 단위, Asia/Seoul |
+| KAMP 사출성형 예지보전 AI 데이터셋 (`kamp56/data/InjectionMolding_Raw_Data.csv.gz`, 설명 `kamp56/guidebook.txt`) | 대회 데이터에 없는 다른 설비의 가동 시작 구간을 월드 모델에 보여 주기 위해 | 월드 모델 v9·v10에서 처음 보는 설비의 가동 시작 구간에 사용(`src/world/v9.py`) | 중소벤처기업부, Korea AI Manufacturing Platform(KAMP), 사출성형 예지보전 AI 데이터셋, 스마트제조혁신추진단(㈜인터엑스, 네스트필드㈜), 2022.12.23., www.kamp-ai.kr |
+
+대회 파일과 같은 사출성형기 AI 데이터셋의 KAMP 원본(`labeled_data.csv`, `unlabeled_data.csv`, `moldset_labeled.csv`)은 대회 규정상 사용이 허용된 자료이며, 외삽셋(10/27~11/06)도 여기서 가져왔습니다.
+
+## 범위 밖 (이 레포에 포함하지 않음)
 
 - 베이지안 모델 비교, 로트 단위 ERR 평가(로트 기록 누락으로 분모를 믿기 어려움)
-- 초기 탐색 실험 스크립트(가동 초기 규칙, `_rz`, 견고성, 50샷 묶음, 순열 검정). 결과(이전 구성)는 `docs/04~05`, `docs/archive/`에 있습니다.
+- 초기 탐색 단계의 실험 스크립트(가동 초기 규칙, `_rz`, 견고성, 50샷 묶음, 순열 검정). 결과(이전 구성)는 `docs/04~05`, `docs/archive/`에 있습니다.
