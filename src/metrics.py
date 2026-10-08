@@ -12,7 +12,6 @@ import pandas as pd
 from sklearn.metrics import average_precision_score, roc_auc_score
 
 BUDGETS = (0.10, 0.20, 0.50)
-N_PERM = 2000
 
 
 def inclusion_prob(score: np.ndarray, k: float) -> np.ndarray:
@@ -64,29 +63,38 @@ def fold_metrics(te: pd.DataFrame, budgets=BUDGETS) -> dict:
     return out
 
 
-def perm_pvalue(preds: pd.DataFrame, k: float, rng: np.random.Generator, n_perm: int = N_PERM) -> tuple[float, float]:
+def perm_pvalue(preds: pd.DataFrame, k: float) -> tuple[float, float]:
     """원형 순열 검정: fold 안에서 시간 순서대로 라벨을 원형으로 밀어 불량 덩어리 구조를 유지한 채 우연과 비교.
-    점수는 고정하고 라벨만 움직이므로 재학습하지 않는다. 반환: (관측 찾은 수, p)."""
-    parts = []
+    점수는 고정하고 라벨만 움직이므로 재학습하지 않는다. 반환: (관측 찾은 수, p).
+
+    무작위로 이동을 뽑지 않고 가능한 모든 이동을 계산한다(정확한 p, 난수 없음). fold마다 이동 n가지가 같은
+    확률이고 fold끼리 독립이므로, fold별 "찾은 수" 분포를 합성곱으로 더해 귀무분포를 만든다.
+    p = 귀무분포에서 관측값 이상이 나올 확률 (이동 0 = 관측 자체를 포함하므로 0이 되지 않는다)."""
+    obs, null = 0.0, {0.0: 1.0}
     for _, te in preds.groupby("fold"):
         te = te.sort_values("order_idx")
-        parts.append((inclusion_prob(te["score"].to_numpy(), k), te["y"].to_numpy()))
-    obs = sum((p * y).sum() for p, y in parts)
-    null = np.empty(n_perm)
-    for b in range(n_perm):
-        null[b] = sum((p * np.roll(y, rng.integers(len(y)))).sum() for p, y in parts)
-    return obs, (1 + (null >= obs - 1e-12).sum()) / (1 + n_perm)
+        p, y = inclusion_prob(te["score"].to_numpy(), k), te["y"].to_numpy()
+        obs += (p * y).sum()
+        shifted = pd.Series([round(float((p * np.roll(y, s)).sum()), 9) for s in range(len(y))])
+        dist = shifted.value_counts(normalize=True)
+        conv = {}
+        for a, pa in null.items():
+            for b, pb in dist.items():
+                key = round(a + b, 9)
+                conv[key] = conv.get(key, 0.0) + pa * pb
+        null = conv
+    return obs, float(sum(pr for v, pr in null.items() if v >= obs - 1e-9))
 
 
-def summarize(fold_df: pd.DataFrame, preds: pd.DataFrame, seed: int = 42, budgets=BUDGETS,
+def summarize(fold_df: pd.DataFrame, preds: pd.DataFrame, budgets=BUDGETS,
               perm_splits=("forward", "block_out")) -> pd.DataFrame:
     """fold별 지표를 (product, split, model)로 모은다. 불량이 있는 fold만 Recall 분모에 넣는다.
 
     fold_df: fold_metrics 결과에 product, split, fold, model 열을 붙인 표
     preds:   예측 표 (product, split, model, fold, order_idx, y, score)
     group5처럼 평가 샷이 시간상 흩어진 분할은 원형 순열이 의미 없어 perm p를 계산하지 않는다.
+    순열 p는 정확 계산이라 난수를 쓰지 않는다. 그래서 같이 평가하는 모델 구성이 바뀌어도 다른 모델의 p는 그대로다.
     """
-    rng = np.random.default_rng(seed)
     rows = []
     for (prod, split, model), g in fold_df.groupby(["product", "split", "model"], sort=False):
         ev = g[g["bad_shots"] > 0]
@@ -105,7 +113,7 @@ def summarize(fold_df: pd.DataFrame, preds: pd.DataFrame, seed: int = 42, budget
             p = preds[(preds["product"] == prod) & (preds["split"] == split) & (preds["model"] == model)
                       & preds["fold"].isin(ev["fold"])]
             for k in (0.10, 0.20):
-                _, row[f"perm_p@{k:.0%}"] = perm_pvalue(p, k, rng)
+                _, row[f"perm_p@{k:.0%}"] = perm_pvalue(p, k)
         rows.append(row)
     return pd.DataFrame(rows)
 
@@ -123,14 +131,3 @@ def judge(summary: pd.DataFrame, alpha: float = 0.05) -> pd.DataFrame:
                         np.where(j["perm_p@10%"] < alpha, "신호 있음", "신호 없음"))
     return j[["product", "split", "model", "found@10%", "bad_shots", "events", "recall@10%", "recall@10%_CI",
               "perm_p@10%", "판정"]].reset_index(drop=True)
-
-
-def adjusted_precision(recall: float, fpr: float, prevalence: float) -> float:
-    """불량률 보정 Precision (EVALUATION_METRICS §3 ④): TPR·π / (TPR·π + FPR·(1−π)).
-
-    라벨 구간은 불량이 몰린 부분만 잘라 불량률이 실제보다 높으므로, 라벨 구간 Precision은 낙관적이다.
-    π에는 로트 ERR_FACT_QTY ÷ 로트 샷 수 같은 실제 불량률 추정치를 넣는다. Lift는 불량률과 무관하므로 보정하지 않는다.
-    """
-    num = recall * prevalence
-    den = num + fpr * (1 - prevalence)
-    return num / den if den > 0 else np.nan

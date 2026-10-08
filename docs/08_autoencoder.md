@@ -8,7 +8,7 @@ python run_preprocess.py && python run_splits.py
 python run_autoencoder.py   # → outputs/autoencoder/ (8코어 약 15분)
 ```
 
-- 모델: `src/autoencoder.py`. 실행·평가: `run_autoencoder.py`. 생산 흐름(비라벨+보간+외삽 샷을 시간순으로 합친 것): `src/features.production_stream`.
+- 모델: `src/autoencoder.py`. 실행·평가: `run_autoencoder.py`. 생산 흐름(비라벨+보간+외삽 샷을 시간순으로 합친 것): `src/autoencoder.production_stream`.
 - 분할은 `outputs/splits/`만 읽는다. 모델 코드에서 분할을 다시 만들지 않는다.
 
 ## 1. 설계
@@ -23,7 +23,7 @@ python run_autoencoder.py   # → outputs/autoencoder/ (8코어 약 15분)
 | 모델 (고정) | d → 16 → 6 → 16 → d, tanh, MSE. Adam(lr 1e-3, wd 1e-4), batch 64, 최대 500 epoch, patience 20. 학습 기간을 시간순 70% 학습 / 10% 조기종료 / 20% 경보선용으로 나눔. seed 5개 평균. 표준화는 학습분으로만, 표준편차 하한 = 기록 최소 단위 |
 | 점수 후보 | raw = 재구성 오차. adaptive = 같은 세션에서 현재보다 10샷 앞에서 끝나는 30샷의 raw 중앙값 대비 비율(세션 시작 약 20샷은 판정보류 → 순위에서 1.0) |
 | 입력 후보 | all24(공정값 24개) / cycle15(온도 9개 제외) / temp9(온도만) |
-| 기준선 | 무작위, startup_rule(세션 첫 20샷), speed_rule, iforest — 같은 fold |
+| 기준선 | 무작위 — 같은 fold. LightGBM·CatBoost 비교는 `run_eval.py` 결과. (startup_rule·speed_rule·iforest는 코드에서 제거함. 아래 표의 그 행들은 제거 전 실행 수치) |
 
 **선택 규칙 (실행 전에 고정):** 후보 18개(기간 3 × 입력 3 × 점수 2) 중 제품별로 보간 fold의 found@10% 합 → found@20% 합 → AP 평균이 큰 쪽.
 
@@ -47,14 +47,14 @@ python run_autoencoder.py   # → outputs/autoencoder/ (8코어 약 15분)
 
 **[결과] 보간, 샷 단위**
 
-| 제품 | 모델 | Recall@10% (95% CI) | Recall@20% | 사건 Recall@10% | AP (무작위) | AUROC | 순열 p@10% |
+| 제품 | 모델 | Recall@10% (95% CI) | Recall@20% | 사건 Recall@10% | AP (무작위) | AUROC | 순열 p@10% (정확 계산) |
 |---|---|---|---:|---:|---|---:|---:|
-| CN7 (불량 14샷, 사건 3) | **AE (cycle15·전체·raw)** | 0.36 (5/14, 0.16~0.61) | 0.64 | 0.33 | 0.35 (0.07) | 0.85 | 0.057 |
-| | AE 10/01 설정 (참고) | 0.36 | 0.43 | 0.33 | 0.32 | 0.59 | 0.056 |
+| CN7 (불량 14샷, 사건 3) | **AE (cycle15·전체·raw)** | 0.36 (5/14, 0.16~0.61) | 0.64 | 0.33 | 0.35 (0.07) | 0.85 | 0.053 |
+| | AE 10/01 설정 (참고) | 0.36 | 0.43 | 0.33 | 0.32 | 0.59 | 0.059 |
 | | speed_rule | 0.30 | 0.38 | 0.54 | 0.30 | 0.62 | 0.011 |
 | | iforest | 0.21 | 0.50 | 0.33 | 0.28 | 0.66 | 0.20 |
 | | 무작위 | 0.10 | 0.20 | | 0.07 | 0.50 | |
-| RG3 (불량 25샷, 사건 21) | **AE (all24·전체·raw)** | 0.20 (5.1/25, 0.09~0.40) | 0.24 | 0.24 | 0.13 (0.05) | 0.52 | 0.037 |
+| RG3 (불량 25샷, 사건 21) | **AE (all24·전체·raw)** | 0.20 (5.1/25, 0.09~0.40) | 0.24 | 0.24 | 0.13 (0.05) | 0.52 | 0.036 |
 | | AE 10/01 설정 (참고) | 0.16 | 0.24 | 0.19 | 0.09 | 0.55 | 0.22 |
 | | iforest | 0.15 | 0.24 | 0.18 | 0.10 | 0.52 | 0.22 |
 | | speed_rule | 0.07 | 0.15 | 0.08 | 0.07 | 0.52 | 0.81 |
@@ -110,7 +110,7 @@ python run_final.py --target provided  # 제공 라벨 기간 샷 점수 (학습
 ①' 입력 검문 — 세팅 불일치 샷(클램프 열림 위치가 계획 품목 세팅이 아님)은 점수·순위·분모에서 제외 (src/gate.py와 같은 규칙)
       │
       ▼
-② 생산 흐름 만들기 (src/features.production_stream) — 비라벨 + 라벨 샷을 시간순으로 잇고 세션(30분 넘게 멈추면 새 세션) 나누기
+② 생산 흐름 만들기 (src/autoencoder.production_stream) — 비라벨 + 라벨 샷을 시간순으로 잇고 세션(30분 넘게 멈추면 새 세션) 나누기
       │
       ▼
 ③ 학습 (라벨 미사용) — 제품별로 따로. 세션 첫 20샷(예열) 제외. 시간순 70% 학습 / 10% 조기종료 / 20% 기준 holdout

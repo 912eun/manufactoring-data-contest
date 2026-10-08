@@ -80,6 +80,13 @@ def load_unlabeled_rows(labeled: pd.DataFrame | None = None) -> pd.DataFrame:
     # 같은 샷의 LH·RH는 공정값이 같으므로, 라벨에 한쪽만 있어도 미라벨의 다른 쪽까지 누수다.
     key = set(zip(labeled["product"], labeled["ts"]))
     df["dup_of_labeled"] = [k in key for k in zip(df["product"], df["ts"])]
+    # P9 점검: 품목·시각이 같다고 지운 행이 정말 같은 샷인지 공정값으로 확인 (절환 위치 포함 25개, RPM은 양쪽 모두 P5 보정 후)
+    cols = FEATS + ["Switch_Over_Position"]
+    dup = df[df["dup_of_labeled"]]
+    lab = labeled.drop_duplicates(["product", "ts"]).set_index(["product", "ts"])[cols]
+    ref = lab.reindex(pd.MultiIndex.from_frame(dup[["product", "ts"]]))
+    assert np.isclose(dup[cols].to_numpy(float), ref.to_numpy(float)).all(), \
+        "샷(품목·시각)은 같은데 공정값이 다른 미라벨 행이 있음 — 수동 확인 필요"
     df["usable"] = df["setting_ok"] & ~df["invalid_cycle"] & ~df["dup_of_labeled"]
     return df.reset_index(drop=True)
 
