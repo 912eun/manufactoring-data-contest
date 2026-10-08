@@ -148,6 +148,15 @@ class FinalAE(Detector):
         self.m.save(cache, thr_ratio=self.thr)
         return self
 
+    def var_errors(self, X):
+        """변수별 재구성 오차 (seed 평균, n × 입력 열). 경보 원인 후보 표시용. 부호: 실제 − 재구성 (양수 = 평소 예상보다 높음)."""
+        import torch
+        x = torch.tensor(self.m._x(X))
+        with torch.no_grad():
+            rec = np.mean([m(x).numpy() for m in self.m.models], axis=0)
+        d = x.numpy() - rec
+        return d ** 2, np.sign(d), list(self.m.cols)
+
     def score(self, X, session):
         raw = pd.Series(self.m(X[FEATS] if set(FEATS) <= set(X.columns) else X))
         base = raw.groupby(np.asarray(session)).transform(lambda x: x.shift(10).rolling(30, min_periods=10).median())

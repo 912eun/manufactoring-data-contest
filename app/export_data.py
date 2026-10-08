@@ -41,6 +41,24 @@ def timeline() -> pd.DataFrame:
     return pd.concat(out, ignore_index=True)
 
 
+def causes(g: pd.DataFrame, prod: str, k: int = 3) -> pd.DataFrame:
+    """경보 원인 후보: 최종 AE(배포 설정) 변수별 재구성 오차를 그 라인 전체의 변수별 중앙값 오차와 비교해 배율이 큰 변수 상위 k개와 그 비중(%, 이 샷의 정규화 오차 합 대비).
+    (같은 세션 기준으로 나누면 거의 변하지 않는 변수에서 배율이 부풀어 작은 변화가 1순위가 됨.) 부호 = 평소 예상보다 높음(+)/낮음(−)."""
+    d = det.load("final_deploy", prod)
+    E, sgn, cols = d.var_errors(g)
+    Ed = pd.DataFrame(E, columns=cols)
+    base = Ed.median().clip(lower=1e-6)                                  # 그 라인 전체의 평소 오차 수준 (세션 기준은 거의 0인 변수에서 배율이 부풂)
+    f = (Ed / base).to_numpy()
+    share = 100 * f / f.sum(1, keepdims=True)                           # 표시용: 그 샷 이상 정도 중 각 변수의 비중 (%)
+    top = np.argsort(-f, axis=1)[:, :k]
+    out = g[["product", "ts"]].copy()
+    for j in range(k):
+        out[f"cause_{j + 1}"] = np.array(cols)[top[:, j]]
+        out[f"share_{j + 1}"] = np.take_along_axis(share, top[:, [j]], 1)[:, 0].round(0)
+        out[f"sign_{j + 1}"] = np.take_along_axis(sgn, top[:, [j]], 1)[:, 0].astype(int)
+    return out
+
+
 def main():
     D.mkdir(exist_ok=True)                                            # 기존 사본을 지우지 않음: 최종 재현 스크립트가 만들지 않는 이전 실험 표는 그대로 둠
     tl = timeline()
@@ -60,6 +78,7 @@ def main():
             ft.append({"product": p, "model": n, "thr": d.thr})
         fs.append(r)
     pd.concat(fs).to_csv(D / "final_scores.csv.gz", index=False)
+    pd.concat([causes(g.reset_index(drop=True), p) for p, g in tl.groupby("product")]).to_csv(D / "final_causes.csv.gz", index=False)
     pd.DataFrame(ft).to_csv(D / "final_thr.csv", index=False)
     for f in TABLES:
         src = OUT_DIR / "bench" / f
