@@ -109,12 +109,12 @@ def simulate(theta: dict, seed: int) -> dict:
         out["log_rh_rr"] = np.nan
     out["defects_per_1000"] = 1000 * anyd / (2 * N_DAYS * T.Params().shots_per_day)
     # 로트 분포 (v3·v4: 실측 로트 크기로 자름 / v4b: 생산지시 구간 100~400샷). 제품별 계산 후 평균
-    sizes = np.load(OUT_DIR / "simulator" / "real_lot_sizes.npy")
     zf, lsd, od = [], [], []
     for prod, arrs in seq.items():
-        if LOTDEF == "order":
+        if LOTDEF == "order":                                           # 최종 구성: 생산지시 구간 100~400샷
             cnt = olots.get(prod, [])
-        else:
+        else:                                                           # 이전 정의(실측 로트 크기로 자름)는 실측 크기 파일이 필요
+            sizes = np.load(OUT_DIR / "simulator" / "real_lot_sizes.npy")
             a = np.concatenate(arrs); i = 0; cnt = []
             while True:
                 n = int(rng.choice(sizes))
