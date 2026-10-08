@@ -2,17 +2,33 @@
 
 사출이 끝난 CN7·RG3 샷 중 **어떤 것을 먼저 검사할지** 순위를 매기는 과제입니다. 이 레포에는 **데이터(`dataset/`)와 전처리·평가 분할·평가·병합데이터셋 코드, 문서**가 같이 있어서 clone 후 바로 재현됩니다. 생성 결과(`outputs/`)만 올리지 않습니다.
 
-## 실행
+## 환경 준비
+
+Python 3.13.5에서 실행을 확인했습니다. 레포 폴더에서 가상환경을 만들고 패키지를 설치합니다.
 
 ```bash
+python -m venv .venv
+.venv\Scripts\activate          # Windows (macOS·Linux: source .venv/bin/activate)
+pip install torch --index-url https://download.pytorch.org/whl/cpu   # (선택) GPU 없으면 CPU 버전 torch 먼저
 pip install -r requirements.txt
+```
+
+- `torch`는 오토인코더(`run_autoencoder.py`, `run_final.py`, `run_shap.py`)에만, `shap`은 `run_shap.py`에만 필요합니다. 전처리·분할·`run_eval.py`만 돌릴 때는 없어도 됩니다.
+
+## 실행
+
+모든 명령은 레포 폴더(`README.md`가 있는 곳)에서 실행합니다. 위에서부터 순서대로 돌리면 됩니다. 앞 단계의 `outputs/`를 다음 단계가 읽습니다.
+
+```bash
 python run_preprocess.py   # 전처리 → outputs/data/
 python run_splits.py       # 평가 분할 3종 → outputs/splits/
+python run_1_figures.py    # (보고서 1장) EDA 그림 6장 → outputs/figures/
 python run_eval.py         # LightGBM·CatBoost·RF 보간 평가 + 외삽 확인 + 판정 분할 표 → outputs/eval/ (약 1분)
 python run_eval.py --drop-rpm   # (보조) Average_Screw_RPM 제외 23개 입력으로 같은 평가 → outputs/eval_no_rpm/
 python run_eval.py --models 이름,이름   # (실험) src/models.VARIANTS에 등록한 모델만 골라 평가 → outputs/eval_variants/
 python run_autoencoder.py  # 샷 단위 오토인코더(PyTorch): 보간으로 설정 선택 + 외삽 확인 → outputs/autoencoder/ (8코어 약 15분)
 python run_final.py        # 최종 모델: 입력 검문 + 불량률 대응표 + AE 학습·저장 + 외삽 기간 예측 파일 → outputs/final/ (약 10분)
+python run_final.py --target provided   # (점수 확인) 제공 라벨 기간 샷을 예측. 학습에 쓴 기간이라 성능 근거는 아님
 python run_shap.py         # (해석) 최종 순위 모델 SHAP → outputs/shap/
 python build_merged.py     # (선택) 병합데이터셋: 대회 파일 + 원본 메타 열, 외삽셋 → outputs/merged/
 bash run_simulator.sh      # 제4장 가상 사출기·모델 적용·센서·운영 정책 (재현 안내: docs/10_simulator.md)
@@ -32,6 +48,7 @@ bash run_simulator.sh      # 제4장 가상 사출기·모델 적용·센서·�
 ```
 ├── run_preprocess.py      전처리 진입점
 ├── run_splits.py          평가 분할 진입점 (forward / block_out / group5, 누수 자기 검사)
+├── run_1_figures.py       보고서 1장 EDA 그림 (outputs/data/, outputs/splits/만 읽음)
 ├── run_eval.py            평가 진입점 (분할 파일만 읽어 fold마다 학습·예측 → 지표 요약, 외삽 확인)
 ├── run_autoencoder.py     오토인코더 평가 진입점 (과거 생산 샷으로 학습, 보간 점수로 설정 선택, 외삽 확인)
 ├── run_final.py           최종 모델 진입점 (제품별 AE를 제공 데이터 전체로 학습·저장, 예측 파일 생성)
@@ -65,7 +82,8 @@ bash run_simulator.sh      # 제4장 가상 사출기·모델 적용·센서·�
 │   ├── 10_simulator.md            제4장 가상 사출기·현장 활용: 보고서 절별 명령과 결과 파일
 │   ├── guide/                     팀 합의 평가 설계 가이드와 평가지표 정의
 │   └── archive/                   이전 정리본과 이전 구성(라벨 5,230행)의 평가 결과
-└── outputs/               실행 시 생성 (data/, data/set_aside/, splits/, eval/, eval_no_rpm/, autoencoder/, final/, merged/)
+└── outputs/               실행 시 생성 (data/, data/set_aside/, splits/, figures/, eval/, eval_no_rpm/, eval_variants/,
+                           autoencoder/, final/, shap/, merged/)
 ```
 
 ## 데이터 구성
@@ -119,4 +137,3 @@ summary = M.summarize(fold_df, preds)   # Recall@10/20/50%, 95% CI, 사건 Recal
 
 - 베이지안 모델 비교, 로트 단위 ERR 평가(로트 기록 누락으로 분모를 믿기 어려움)
 - 오늘 실험 스크립트(가동 초기 규칙, `_rz`, 견고성, 50샷 묶음, 순열 검정). 결과(이전 구성)는 `docs/04~05`, `docs/archive/`에 있습니다.
-- EDA·모델 비교 노트북 (`eda/*.ipynb`)
