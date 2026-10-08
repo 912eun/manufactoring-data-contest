@@ -1,7 +1,7 @@
 """샷 단위 오토인코더 (PyTorch, CPU). 라벨을 쓰지 않는 과거 기준 이상탐지 모델.
 
 이전 작업(참고_이전작업/07_오토인코더_보조모델/torch/t01_shot_ae.py)을 레포 구조로 옮긴 것.
-학습 데이터 = 평가 시작 이전 생산 흐름(features.production_stream)의 샷. 라벨 열은 읽지 않는다.
+학습 데이터 = 평가 시작 이전 생산 흐름(production_stream)의 샷. 라벨 열은 읽지 않는다.
 
 고정 하이퍼파라미터 (이전 작업과 같음. 평가 결과를 보고 바꾸지 않는다)
   구조    : d → 16 → 6 → 16 → d, tanh, 재구성 오차 MSE
@@ -19,7 +19,7 @@ import pandas as pd
 import torch
 from torch import nn
 
-from .config import STARTUP_SHOTS
+from .config import BLOCK_GAP_MIN, FEATS, OUT_DIR, STARTUP_SHOTS
 
 SEEDS = (0, 1, 2, 3, 4)
 HIDDEN, LATENT = 16, 6
@@ -30,6 +30,35 @@ ALARM_Q = 0.995
 ALARM_N, ALARM_K = 10, 3     # 공정 경보: 같은 세션 최근 N샷 중 K샷 이상 경보선 초과
 
 torch.set_num_threads(1)   # 작은 망이라 학습 하나는 스레드 1개, 여러 학습을 프로세스로 병렬 실행
+
+
+def production_stream(out_dir=None) -> pd.DataFrame:
+    """정제된 비라벨·보간·외삽 샷을 합친 생산 흐름. 라벨 열은 넣지 않는다 (비지도 기준·가동 위치 계산용).
+
+    보간 라벨 샷은 비라벨 파일에서 중복으로 빠져 있으므로 합쳐야 실제 생산 순서가 복원된다.
+    세션 = 같은 품목에서 샷 간격이 BLOCK_GAP_MIN분을 넘으면 새로 시작. pos_in_session = 세션 안 순서(0부터).
+    주의: 라벨 블록 시작은 생산 세션 시작이 아니다 (예: CN7 10/16 라벨 블록은 세션 65번째 샷부터).
+    """
+    d = (out_dir or OUT_DIR) / "data"
+    parts = [pd.read_parquet(d / f"{k}_shots.parquet")[["product", "ts"] + FEATS].assign(src=k)
+             for k in ("unlabeled", "labeled", "external")]
+    s = pd.concat(parts, ignore_index=True).sort_values(["product", "ts"], kind="mergesort")
+    assert not s.duplicated(["product", "ts"]).any(), "생산 흐름에 같은 샷이 두 번 있음"
+    gap = s.groupby("product")["ts"].diff().dt.total_seconds().div(60)
+    s["session"] = (gap.isna() | (gap > BLOCK_GAP_MIN)).groupby(s["product"]).cumsum().astype(int)
+    s["pos_in_session"] = s.groupby(["product", "session"]).cumcount()
+    return s.reset_index(drop=True)
+
+
+def recording_resolution(df: pd.DataFrame, cols: list[str] = FEATS, decimals: int = 3) -> dict:
+    """변수별 기록 최소 단위 = 서로 다른 값 사이의 가장 작은 간격 (부동소수 오차는 decimals로 정리).
+    표준편차 하한으로 쓴다: 기준 기간에 거의 일정한 변수의 미세한 변화가 지나치게 큰 점수가 되지 않게 한다."""
+    res = {}
+    for c in cols:
+        u = np.unique(np.round(df[c].to_numpy(float), decimals))
+        d = np.diff(u)
+        res[c] = float(d[d > 0].min()) if (d > 0).any() else 1.0
+    return res
 
 
 def reference_shots(stream: pd.DataFrame, product: str, t0: pd.Timestamp, days: int | None) -> pd.DataFrame:

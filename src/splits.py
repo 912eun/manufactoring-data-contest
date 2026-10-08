@@ -11,10 +11,9 @@ import numpy as np
 import pandas as pd
 from sklearn.model_selection import StratifiedKFold
 
-from .config import (BLOCK_GAP_MIN, EQUIP, EVENT_GAP, MIN_TEST_SHOTS, SEED, STARTUP_SHOTS)
-from .loading import read_raw
+from .config import (BLOCK_GAP_MIN, EVENT_GAP, MIN_TEST_SHOTS, SEED, STARTUP_SHOTS)
 
-# 원본 공정값 25열 (대회 입력 24열 + 절환 위치). 같은 샷 확인·lag 자기상관·중복 대조에 쓴다.
+# 원본 공정값 25열 (대회 입력 24열 + 절환 위치). 같은 샷 확인·lag 자기상관에 쓴다.
 PROCESS_COLS = [
     "Injection_Time", "Filling_Time", "Plasticizing_Time", "Cycle_Time", "Clamp_Close_Time",
     "Cushion_Position", "Switch_Over_Position", "Plasticizing_Position", "Clamp_Open_Position",
@@ -163,20 +162,3 @@ def fold_summary(split_df: pd.DataFrame) -> pd.DataFrame:
             "status": status,
         })
     return pd.DataFrame(rows)
-
-
-def unlabeled_duplicates(rows: pd.DataFrame) -> pd.DataFrame:
-    """미라벨 파일 안에 다른 _id로 다시 들어 있는 라벨 샷 (부록 §3: 학습 전 제거 대상).
-    전처리 P9와 같이 샷(품목+시각) 단위: 라벨에 한쪽 부품만 있어도 같은 샷의 다른 쪽 미라벨 행까지 포함."""
-    cols = ["_id", "TimeStamp", "PART_NAME", "EQUIP_NAME"] + PROCESS_COLS
-    u = read_raw("unlabeled_data.csv")[cols]
-    u = u[(u["EQUIP_NAME"] == EQUIP) & u["PART_NAME"].str.contains("CN7|RG3")].copy()
-    u["ts"] = pd.to_datetime(u["TimeStamp"])
-    u["product"] = u["PART_NAME"].str[:3]
-    # 미라벨 원본과 비교하므로 RPM은 보정 전 원값(rpm_raw)으로 맞춘다
-    key = rows.assign(Average_Screw_RPM=rows["rpm_raw"])
-    key = key[["product", "ts"] + PROCESS_COLS].drop_duplicates(["product", "ts"])
-    m = u.merge(key, on=["product", "ts"], suffixes=("", "_lab"))
-    same = np.all([np.isclose(m[c], m[c + "_lab"]) for c in PROCESS_COLS], axis=0)
-    assert same.all(), "샷(품목·시각)은 같은데 공정값이 다른 미라벨 행이 있음 — 수동 확인 필요"
-    return m[["_id", "product", "TimeStamp", "PART_NAME"]]

@@ -45,14 +45,13 @@ python build_merged.py     # (선택) 병합데이터셋: 대회 파일 + 원본
 │   ├── gate.py            운영용 입력 검문 input_gate (점수화 전에 학습 범위 밖 기록 거르기)
 │   ├── splits.py          샷 표(블록·사건·가동 초기), 분할 3종, assert_no_leak, fold 요약
 │   ├── models.py          LightGBM·CatBoost(2.2 베이스라인), RF(2.1.1 가이드북 재현). 고정 하이퍼파라미터. 실험 모델은 VARIANTS에 추가
-│   ├── features.py        상대 특징 rolling_rz (팀원 _rz 수정본, 기본 입력에는 미포함), 생산 흐름 production_stream
-│   ├── autoencoder.py     샷 단위 오토인코더(PyTorch), 과거 기준 샷, 적응형 비율, 공정 경보
-│   └── metrics.py         평가 지표: Recall@k(동점 기대값), Wilson CI, 사건 Recall, Lift, AP/AUROC, 원형 순열 p(모든 이동 정확 계산), 불량률 보정 Precision
+│   ├── autoencoder.py     샷 단위 오토인코더(PyTorch), 생산 흐름 production_stream, 과거 기준 샷, 적응형 비율, 공정 경보
+│   └── metrics.py         평가 지표: Recall@k(동점 기대값), Wilson CI, 사건 Recall, Lift, AP/AUROC, 원형 순열 p(모든 이동 정확 계산), 판정 분할 표
 ├── docs/
 │   ├── 01_preprocessing.md        전처리 단계 P1~P13, "세팅"이란, 저장 파일, 운영 검문
 │   ├── 02_data_audit.md           측정 단위·기록 형식 감사 (RPM ×10, 배압, 0값 행, 세팅 불일치)
 │   ├── 03_evaluation_design.md    평가 설계: 보간(제공 기간)·외삽(10/27~11/06)·비라벨 구간, 분할, CN7 제약
-│   ├── 04_relative_features.md    _rz 수정 사항, 실험 결과(미채택 이유, 이전 구성 수치), 사용법
+│   ├── 04_relative_features.md    _rz 수정 사항, 실험 결과(미채택 이유, 이전 구성 수치). 코드는 제거됨(커밋 65ff4a3에 있음)
 │   ├── 05_methods_not_adopted.md  검토했으나 채택하지 않은 방법 4가지와 공통 결론 (이전 구성 수치)
 │   ├── 06_merged_dataset.md       병합데이터셋 파일·열 정의와 사용 시 주의점
 │   ├── 08_autoencoder.md          오토인코더 설계·선택 규칙·결과·한계, 확장 방법, 최종 모델(run_final)

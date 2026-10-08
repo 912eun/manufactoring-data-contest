@@ -51,9 +51,9 @@ import pandas as pd
 from run_autoencoder import INPUTS
 from run_eval import load_shots
 from src import metrics as M
-from src.autoencoder import ALARM_Q, ShotAE, adaptive_ratio, process_alarm, reference_shots
+from src.autoencoder import (ALARM_Q, ShotAE, adaptive_ratio, process_alarm, production_stream,
+                             recording_resolution, reference_shots)
 from src.config import OUT_DIR, PRODUCTS, STARTUP_SHOTS
-from src.features import production_stream, recording_resolution
 
 # (입력, 기준 기간 일수 / None = 기준 시점 이전 전체)
 RANK_CONFIG = {"CN7": ("cycle15", None), "RG3": ("all24", None)}         # run_autoencoder 보간 선택 (docs/08 3절)

@@ -8,7 +8,7 @@ python run_preprocess.py && python run_splits.py
 python run_autoencoder.py   # → outputs/autoencoder/ (8코어 약 15분)
 ```
 
-- 모델: `src/autoencoder.py`. 실행·평가: `run_autoencoder.py`. 생산 흐름(비라벨+보간+외삽 샷을 시간순으로 합친 것): `src/features.production_stream`.
+- 모델: `src/autoencoder.py`. 실행·평가: `run_autoencoder.py`. 생산 흐름(비라벨+보간+외삽 샷을 시간순으로 합친 것): `src/autoencoder.production_stream`.
 - 분할은 `outputs/splits/`만 읽는다. 모델 코드에서 분할을 다시 만들지 않는다.
 
 ## 1. 설계
@@ -110,7 +110,7 @@ python run_final.py --target provided  # 제공 라벨 기간 샷 점수 (학습
 ①' 입력 검문 — 세팅 불일치 샷(클램프 열림 위치가 계획 품목 세팅이 아님)은 점수·순위·분모에서 제외 (src/gate.py와 같은 규칙)
       │
       ▼
-② 생산 흐름 만들기 (src/features.production_stream) — 비라벨 + 라벨 샷을 시간순으로 잇고 세션(30분 넘게 멈추면 새 세션) 나누기
+② 생산 흐름 만들기 (src/autoencoder.production_stream) — 비라벨 + 라벨 샷을 시간순으로 잇고 세션(30분 넘게 멈추면 새 세션) 나누기
       │
       ▼
 ③ 학습 (라벨 미사용) — 제품별로 따로. 세션 첫 20샷(예열) 제외. 시간순 70% 학습 / 10% 조기종료 / 20% 기준 holdout

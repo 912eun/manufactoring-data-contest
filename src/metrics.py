@@ -131,14 +131,3 @@ def judge(summary: pd.DataFrame, alpha: float = 0.05) -> pd.DataFrame:
                         np.where(j["perm_p@10%"] < alpha, "신호 있음", "신호 없음"))
     return j[["product", "split", "model", "found@10%", "bad_shots", "events", "recall@10%", "recall@10%_CI",
               "perm_p@10%", "판정"]].reset_index(drop=True)
-
-
-def adjusted_precision(recall: float, fpr: float, prevalence: float) -> float:
-    """불량률 보정 Precision (EVALUATION_METRICS §3 ④): TPR·π / (TPR·π + FPR·(1−π)).
-
-    라벨 구간은 불량이 몰린 부분만 잘라 불량률이 실제보다 높으므로, 라벨 구간 Precision은 낙관적이다.
-    π에는 로트 ERR_FACT_QTY ÷ 로트 샷 수 같은 실제 불량률 추정치를 넣는다. Lift는 불량률과 무관하므로 보정하지 않는다.
-    """
-    num = recall * prevalence
-    den = num + fpr * (1 - prevalence)
-    return num / den if den > 0 else np.nan

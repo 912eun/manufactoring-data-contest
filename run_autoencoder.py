@@ -28,9 +28,9 @@ import pandas as pd
 
 from run_eval import KEEP, load_shots
 from src import metrics as M
-from src.autoencoder import ALARM_Q, ShotAE, adaptive_ratio, process_alarm, reference_shots
+from src.autoencoder import (ALARM_Q, ShotAE, adaptive_ratio, process_alarm, production_stream,
+                             recording_resolution, reference_shots)
 from src.config import FEATS, OUT_DIR, PRODUCTS
-from src.features import production_stream, recording_resolution
 
 TEMPS = ["Barrel_Temperature_1", "Barrel_Temperature_2", "Barrel_Temperature_3", "Barrel_Temperature_4",
          "Barrel_Temperature_5", "Barrel_Temperature_6", "Hopper_Temperature", "Mold_Temperature_3",
