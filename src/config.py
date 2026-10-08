@@ -1,4 +1,4 @@
-"""경로·상수. 규칙의 근거는 docs/01_preprocessing.md, docs/02_data_audit.md."""
+"""경로·상수."""
 import os
 from pathlib import Path
 
@@ -90,7 +90,7 @@ BACK_PRESSURE_NOTE = (
     "RG3 1.08~1.09)하므로 두 값을 그대로 입력에 쓰되, 차이·비율 파생 변수는 만들지 않는다."
 )
 
-# ---------------------------------------------------------------- 평가 분할 (docs/guide, docs/03_evaluation_design.md)
+# ---------------------------------------------------------------- 평가 분할
 SEED = 42
 BLOCK_GAP_MIN = 30          # 샷 간격이 이보다 길면 정지 후 재가동으로 보고 블록을 나눔
 # embargo: 블록 내부 lag 자기상관(outputs/splits/lag_autocorr.csv)을 근거로 정함.

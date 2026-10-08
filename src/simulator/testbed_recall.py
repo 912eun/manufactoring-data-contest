@@ -2,11 +2,11 @@
 
 설정 (2026-10-07, 결과 보기 전 고정)
   시험장   : src.simulator.testbed --v5와 같은 구성·시드 (월드 모델 v10 + 벤트 v2 + history matching v5, 10일마다 세트 교체), 제품당 150일
-  지표     : docs/guide/EVALUATION_METRICS.md. 하루(가상 1,300샷 안팎)마다 탐지 점수 상위 k%를 검사 → Recall = 검사에 든 불량 샷 / 전체 불량 샷
+  지표     : 하루(가상 1,300샷 안팎)마다 탐지 점수 상위 k%를 검사 → Recall = 검사에 든 불량 샷 / 전체 불량 샷
              k = 1·5·10·20·50% (팀 기준 10·20·50% + 현장 여력에 가까운 1·5%). 동점은 남은 예산을 균등 분배(src.metrics.inclusion_prob)
              점수가 없는 샷(세션 시작 기준 부족, NaN)은 가장 낮은 점수로 둠
   기준선   : 무작위 검사 = k (Lift@k = Recall@k ÷ k)
-  불확실성 : 하루 단위 부트스트랩 95% (블록 재추출, 가이드 부록 ③). 유형별 Recall@10%도 보고
+  불확실성 : 하루 단위 부트스트랩 95% (블록 재추출). 유형별 Recall@10%도 보고
   불량     : 시험장 참값(twin 메커니즘). 가스·벤트 미성형은 공정값 신호가 없도록 만든 유형
 결과: outputs/simulator/wm_recall.csv, wm_recall_types.csv, wm_recall_days.csv.gz
 """

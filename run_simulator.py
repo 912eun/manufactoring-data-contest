@@ -1,5 +1,5 @@
 """보고서 4.2~4.5: 가상 사출기와 현장 활용. python run_simulator.py [--step 이름 ...] [--recalibrate]
-(run_preprocess.py, run_splits.py, run_world.py 결과를 읽음. 보고서 절별 결과 파일: docs/10_simulator.md)
+(run_preprocess.py, run_splits.py, run_world.py 결과를 읽음)
 
 단계 (기본: 전부 순서대로)
   calibrate  4.2.2 제품 프로필 + history matching (사전 400조합 → 실측과 모순 없는 156조합)   outputs/simulator/v5/
@@ -79,7 +79,7 @@ def main(steps=None, recalibrate: bool = False) -> None:
 
 
 if __name__ == "__main__":
-    ap = argparse.ArgumentParser(description="보고서 4.2~4.5 가상 사출기 (단계별 결과: docs/10_simulator.md)")
+    ap = argparse.ArgumentParser(description="보고서 4.2~4.5 가상 사출기")
     ap.add_argument("--step", action="append", choices=STEPS, help="실행할 단계. 여러 번 줄 수 있음 (기본: 전부 순서대로)")
     ap.add_argument("--recalibrate", action="store_true", help="결과가 있어도 제품 프로필·history matching을 다시 계산")
     args = ap.parse_args()

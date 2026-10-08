@@ -1,4 +1,4 @@
-"""운영용 입력 검문: 점수를 매기기 전에 학습 범위 밖 기록을 거른다 (docs/01_preprocessing.md 2장)."""
+"""운영용 입력 검문: 점수를 매기기 전에 학습 범위 밖 기록을 거른다."""
 import numpy as np
 import pandas as pd
 

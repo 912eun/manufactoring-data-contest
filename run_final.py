@@ -1,7 +1,7 @@
 """최종 모델: python run_final.py [--target external|provided]   (먼저 run_preprocess.py, run_splits.py 실행)
 
 제품별 샷 단위 오토인코더(src/autoencoder.py)로 ① 불량률 대응표를 만들고 ② 대회 제공 데이터로 최종 모델을 학습·저장하고
-③ 예측 파일을 만든다. 설정과 근거: docs/08_autoencoder.md 5절.
+③ 예측 파일을 만든다.
 
 모델은 제품마다 역할이 둘이다 (같은 설정이면 한 모델을 같이 쓴다).
 - 순위 모델 (검사 순위·실시간 검사·불량률): run_autoencoder.py의 보간 선택. CN7 cycle15, RG3 all24, 기준 = 제공 기간 전체.
@@ -10,11 +10,11 @@
 
 단계
 - 입력 검문: 세팅 불일치 샷(클램프 열림 위치가 계획 품목의 세팅이 아님, setting_ok=False)은 점수를 매기지 않고 생산 흐름·
-  검사 분모에서 뺀다 (src/gate.py와 같은 규칙, docs/01 2장). 예측 파일에는 gate 열로 표시한다.
+  검사 분모에서 뺀다 (src/gate.py와 같은 규칙). 예측 파일에는 gate 열로 표시한다.
 - 불량률 대응표: 제공 기간 라벨 샷을 그 블록 시작 이전 데이터로만 학습한 순위 모델로 점수화하고(과거만), 같은 세션 기준 비율이
   기준 holdout 분포의 어느 위치인지(ratio_pct)로 구간을 나눠 구간별 불량률과 Wilson 95% 신뢰구간을 구한다.
   구간 순서와 불량률 순서가 어긋나면 인접 구간을 합친다(단조 병합, pool-adjacent-violators). 결과를 본 뒤 추가한 처리다.
-  라벨 구간은 불량이 몰린 구간이라 실제 생산 불량률보다 높게 나온다 (EVALUATION_METRICS §3 ④).
+  라벨 구간은 불량이 몰린 구간이라 실제 생산 불량률보다 높게 나온다.
 - 학습: 대회 제공 기간의 생산 샷(비라벨 + 제공 라벨 기간, 세션 첫 20샷 제외). 라벨 열은 읽지 않는다.
         외삽 기간(10/27~11/06, KAMP 원본에서 가져온 자체 테스트셋)은 학습에 넣지 않는다.
 - 예측 대상(--target)
@@ -38,7 +38,7 @@
     alarm_ratio, shot_alarm, process_alarm, alarm_withheld
                    운영 경보: 경보 모델의 같은 세션 최근 샷 대비 비율, 경보선(99.5% 분위) 초과, 최근 10샷 중 3샷 초과,
                    세션 초반 판정보류
-- RG3는 공정값으로 불량이 선별되지 않는다(docs/09). RG3 점수·불량률은 참고용이고, 무작위 샘플링·캐비티 추적 검사를 권장한다.
+- RG3는 공정값으로 불량이 선별되지 않는다. RG3 점수·불량률은 참고용이고, 무작위 샘플링·캐비티 추적 검사를 권장한다.
 결과: outputs/final/{ae_rank_<제품>.pt, ae_alarm_<제품>.pt, calibration.csv, predictions_<target>_shots.csv,
       predictions_<target>_parts.csv, final_info.csv}
 """
@@ -56,8 +56,8 @@ from src.autoencoder import (ALARM_Q, ShotAE, adaptive_ratio, process_alarm, pro
 from src.config import OUT_DIR, PRODUCTS, STARTUP_SHOTS
 
 # (입력, 기준 기간 일수 / None = 기준 시점 이전 전체)
-RANK_CONFIG = {"CN7": ("cycle15", None), "RG3": ("all24", None)}         # run_autoencoder 보간 선택 (docs/08 3절)
-ALARM_CONFIG = {"CN7": ("prev_cycle13", 30), "RG3": ("all24", None)}     # 경보 설정 보간 선택, CN7은 사후 완화 (docs/08 5절)
+RANK_CONFIG = {"CN7": ("cycle15", None), "RG3": ("all24", None)}         # run_autoencoder 보간 선택
+ALARM_CONFIG = {"CN7": ("prev_cycle13", 30), "RG3": ("all24", None)}     # 경보 설정 보간 선택, CN7은 사후 완화
 BUDGETS = (0.10, 0.20)
 NOW_Q = 0.90          # 실시간 검사 기준 (ratio_pct)
 BANDS = [(0.995, ">=99.5%"), (0.95, "95~99.5%"), (0.90, "90~95%"), (0.0, "<90%")]

@@ -131,8 +131,8 @@ def main() -> None:
             "recall@20%", "event_recall@10%", "AP_mean", "AUROC_mean", "perm_p@10%"]
     print(summary[cols].round(3).to_string(index=False))
     print(f"\n입력 {len(feats)}개" + (" (Average_Screw_RPM 제외)" if drop_rpm else ""))
-    print("[해석] forward가 주 평가. group5 ≫ forward/block_out이면 시기 누수 신호 (가이드 §2). "
-          "external은 외삽 최종 확인용으로 모델 선택에 쓰지 않는다. 보고 형식은 [평가 설정]/[결과]/[한계] (가이드 §4).")
+    print("[해석] forward가 주 평가. group5 ≫ forward/block_out이면 시기 누수 신호. "
+          "external은 외삽 최종 확인용으로 모델 선택에 쓰지 않는다. 보고 형식은 [평가 설정]/[결과]/[한계].")
     print("\n[판정 분할] CN7 block_out, RG3 forward, Recall@10% 순열 p < 0.05 (결과 보기 전 고정)")
     print(M.judge(summary).round(3).to_string(index=False))
     print(f"\n결과 저장: {out}")

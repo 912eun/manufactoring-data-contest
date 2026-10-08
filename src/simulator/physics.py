@@ -5,7 +5,7 @@
   (b) 시뮬레이터: 월드 모델 v10 정상 공정값이 물리 관계를 지키는지 확인 + 조건 실험(온도·속도 설정 이동)을 물리식으로 전파
       (bench/wm_lab.py --conditions)
 
-식 (제품별, Huber 회귀, 로그 공간. T = 온도 °C, 위치 mm, 속도 mm/s — 단위는 가이드북 기준이고 RPM·배압 기록 문제는 docs/02)
+식 (제품별, Huber 회귀, 로그 공간. T = 온도 °C, 위치 mm, 속도 mm/s — 단위는 가이드북 기준)
   F1 충전 시간   log Filling_Time        ~ log Max_Injection_Speed + log Plasticizing_Position + Cushion_Position
                  물리: 충전 시간 ≈ 스트로크 / 속도 → 속도 계수 ≈ −1 (압력 제한에 걸리면 0 쪽으로)
   F2 사출 시간   log Injection_Time      ~ log Filling_Time
@@ -16,11 +16,11 @@
                  (데이터: 사출 압력이 142~144에서 막혀 있음 = 압력 제한 운전 가능성 → 계수가 0 쪽으로 줄 수 있음)
   F5 가소화 시간 log Plasticizing_Time   ~ log Plasticizing_Position + log Max_Screw_RPM + Average_Back_Pressure + T_melt
                  물리: 계량 시간 ≈ 계량 거리 / 회수 속도, 회수 속도 ∝ RPM, 배압↑ → 느려짐 → 위치 계수 > 0, RPM 계수 ≈ −1, 배압 계수 > 0
-  T_melt = 배럴 1~3 평균 (채널 방향은 가이드북으로 확정 불가 — docs 변수표), T_mold = 금형 3·4 평균
+  T_melt = 배럴 1~3 평균 (채널 방향은 가이드북으로 확정 불가), T_mold = 금형 3·4 평균
   학습 데이터에 거의 변하지 않는 입력(표준편차 < 기록 해상도)은 그 제품 식에서 뺀다 (식별 불가).
 
 검증 1 monthout: 비라벨 정제 샷만(라벨 미사용), 달마다 그 달을 빼고 학습 → 그 달 예측 R². 같은 데이터·같은 절차의
-  docs/05 §4 선형 Huber(조건 변수 14개)와 비교. 판정(사전): 물리식이 압력·가소화 대상에서 선형보다 높은 R²면 "외삽에 유리".
+  선형 Huber(조건 변수 14개)와 비교. 판정(사전): 물리식이 압력·가소화 대상에서 선형보다 높은 R²면 "외삽에 유리".
 검증 2 world: 월드 모델 v10(시험장 최종 구성과 같은 문맥·생성)으로 제품당 20일 정상 공정값을 만들고(불량 신호 없음),
   같은 식을 (i) 실측 대회 기간 세션(~10/20, 문맥 출처)과 (ii) 생성값에 각각 맞춘다.
   두 방식: pooled(원값) / within(세션 중앙값을 뺀 세션 안 변동, 상수항 없음).
@@ -53,8 +53,8 @@ EQS = {
     "Plasticizing_Time": [("Plasticizing_Position", "log"), ("Max_Screw_RPM", "log"), ("Average_Back_Pressure", "lin"), ("T_melt", "lin")],
 }
 TARGETS = list(EQS)
-# docs/05 §4 선형 Huber 결과 (같은 월 제외 절차) — 비교 기준
-LINEAR_05 = {("CN7", "Filling_Time"): 0.90, ("RG3", "Filling_Time"): 0.84, ("CN7", "Plasticizing_Time"): 0.28, ("RG3", "Plasticizing_Time"): 0.47,
+# 선형 Huber 결과 (같은 월 제외 절차) — 비교 기준
+LINEAR_HUBER = {("CN7", "Filling_Time"): 0.90, ("RG3", "Filling_Time"): 0.84, ("CN7", "Plasticizing_Time"): 0.28, ("RG3", "Plasticizing_Time"): 0.47,
              ("CN7", "Max_Injection_Pressure"): 0.42, ("RG3", "Max_Injection_Pressure"): -16.3,
              ("CN7", "Max_Switch_Over_Pressure"): 0.43, ("RG3", "Max_Switch_Over_Pressure"): -13.2}
 
@@ -163,13 +163,13 @@ def monthout():
                 ys.append(np.log(te[t].to_numpy(float))); ps.append(pm.predict(te)[t].to_numpy())
             y, p = np.concatenate(ys), np.concatenate(ps)
             pm = PhysicsModel().fit(g)
-            rows.append({"product": prod, "target": t, "physics_R2": r2(y, p), "linear_R2_docs05": LINEAR_05.get((prod, t), np.nan),
+            rows.append({"product": prod, "target": t, "physics_R2": r2(y, p), "linear_R2": LINEAR_HUBER.get((prod, t), np.nan),
                          "inputs_used": ",".join(pm.use[t]), "coef_all_months": "; ".join(f"{k}={v:+.3g}" for k, v in pm.coef[t].items())})
     r = pd.DataFrame(rows)
     (OUT_DIR / "factors").mkdir(parents=True, exist_ok=True)
     r.to_csv(OUT_DIR / "factors" / "physics_monthout.csv", index=False)
     pd.set_option("display.width", 250); pd.set_option("display.max_colwidth", 120)
-    print("[검증 1] 달 제외 외삽 R² (물리식 vs docs/05 선형)"); print(r.round(3).to_string(index=False))
+    print("[검증 1] 달 제외 외삽 R² (물리식 vs 선형)"); print(r.round(3).to_string(index=False))
     return r
 
 

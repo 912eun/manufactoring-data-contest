@@ -1,6 +1,6 @@
 """샷 단위 오토인코더 평가: python run_autoencoder.py   (먼저 run_preprocess.py, run_splits.py 실행)
 
-설계와 결과 해석: docs/08_autoencoder.md. 모델: src/autoencoder.py.
+모델: src/autoencoder.py.
 1단계 보간: 후보 설정을 모두 학습·평가하고, 보간(제공 기간 라벨) 점수만으로 제품별 설정을 하나 고른다.
 2단계 외삽: 고른 설정(과 참고 행)만 외삽 블록을 점수화한다. 최종 확인용이며 이 점수로 아무것도 고르지 않는다.
 
@@ -207,7 +207,7 @@ def main() -> None:
             "event_recall@10%", "AP_mean", "AUROC_mean", "perm_p@10%"]
     print(summary[summary["model"].isin(show)][cols].round(3).to_string(index=False))
     print("[해석] 선택은 보간 점수로만 했다. external은 최종 확인이며 이미 본 기간이라 독립 검증이 아니다. "
-          "보고 형식은 [평가 설정]/[결과]/[한계] (가이드 §4).")
+          "보고 형식은 [평가 설정]/[결과]/[한계].")
 
 
 if __name__ == "__main__":
