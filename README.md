@@ -1,6 +1,6 @@
 # 제6회 K-인공지능 제조데이터 분석 경진대회: 사출 검사 우선순위
 
-사출이 끝난 CN7·RG3 샷 중 **어떤 것을 먼저 검사할지** 순위를 매기는 과제입니다. 이 레포에는 **데이터(`dataset/`)와 전처리·평가 분할·평가·병합데이터셋 코드, 문서**가 같이 있어서 clone 후 바로 재현됩니다. 생성 결과(`outputs/`)만 올리지 않습니다.
+사출이 끝난 CN7·RG3 샷 중 **어떤 것을 먼저 검사할지** 순위를 매기는 과제입니다. 이 레포에는 **데이터(`dataset/`)와 전처리·평가 분할·평가·병합데이터셋·가상 사출기(보고서 4장) 코드, 문서**가 같이 있어서 clone 후 바로 재현됩니다. 생성 결과(`outputs/`)만 올리지 않습니다.
 
 ## 환경 준비
 
@@ -13,7 +13,7 @@ pip install torch --index-url https://download.pytorch.org/whl/cpu   # (선택) 
 pip install -r requirements.txt
 ```
 
-- `torch`는 오토인코더(`run_autoencoder.py`, `run_final.py`, `run_shap.py`)에만, `shap`은 `run_shap.py`에만 필요합니다. 전처리·분할·`run_eval.py`만 돌릴 때는 없어도 됩니다.
+- `torch`는 오토인코더(`run_autoencoder.py`, `run_final.py`, `run_shap.py`)와 가상 사출기(`run_world.py`, `run_simulator.py`)에, `shap`은 `run_shap.py`에, `scipy`·`statsmodels`는 가상 사출기(`run_world.py`, `run_factors.py`, `run_simulator.py`)에만 필요합니다. 전처리·분할·`run_eval.py`만 돌릴 때는 없어도 됩니다.
 
 ## 실행
 
@@ -31,7 +31,9 @@ python run_final.py        # 최종 모델: 입력 검문 + 불량률 대응표 
 python run_final.py --target provided   # (점수 확인) 제공 라벨 기간 샷을 예측. 학습에 쓴 기간이라 성능 근거는 아님
 python run_shap.py         # (해석) 최종 순위 모델 SHAP → outputs/shap/
 python build_merged.py     # (선택) 병합데이터셋: 대회 파일 + 원본 메타 열, 외삽셋 → outputs/merged/
-bash run_simulator.sh      # 제4장 가상 사출기·모델 적용·센서·운영 정책 (재현 안내: docs/10_simulator.md)
+python run_world.py        # (보고서 4장) 정상 공정값 월드 모델: 같은 공장 사출기 13대로 학습 + 현실성 판정 → outputs/world/ (학습 수 시간, 체크포인트가 있으면 건너뜀)
+python run_factors.py      # (보고서 4장) 공정값 밖 요인: 습도 로트 위험, 생산지시 교체 직후 급변, 물리식 회귀 → outputs/factors/
+python run_simulator.py    # (보고서 4장) 가상 사출기: history matching → 모델 적용·검사 정책 → 실측 전이 → 센서 → 경보 규칙 → outputs/simulator/
 ```
 
 - **데이터 위치:** 레포 안 `dataset/`을 기본으로 씁니다(환경변수 `MFG_DATA_DIR` → 레포 안 `dataset/` → 레포 옆 `../dataset/` 순서). GitHub 100MB 제한 때문에 `unlabeled_data.csv`와 KAMP #56 원본은 `.csv.gz`로만 올라가 있고, 코드가 압축본을 그대로 읽습니다(`src/config.data_file`).
@@ -54,13 +56,11 @@ bash run_simulator.sh      # 제4장 가상 사출기·모델 적용·센서·�
 ├── run_final.py           최종 모델 진입점 (제품별 AE를 제공 데이터 전체로 학습·저장, 예측 파일 생성)
 ├── run_shap.py            최종 순위 모델 해석 (SHAP, 변수별 재구성 오차 분해)
 ├── build_merged.py        병합데이터셋 생성 (단독 실행, src/ 미사용. 열 설명은 docs/06)
+├── run_world.py           보고서 4장 월드 모델 진입점 (공정 흐름 통합 → 학습 → 체크포인트 반분 선택 → 현실성 판정)
+├── run_factors.py         보고서 4장 공정값 밖 요인 진입점 (습도·생산지시 교체·물리식)
+├── run_simulator.py       보고서 4장 가상 사출기 진입점 (단계별 실행 --step, 절별 결과는 docs/10)
 ├── CLAUDE.md              Claude Code 작업 규칙 (평가 가이드 준수, 설계안 먼저 승인)
 ├── requirements.txt       실행 확인된 패키지 버전 (Python 3.13.5)
-├── run_simulator.sh       제4장 재현 스크립트 (가상 사출기 구성 → 모델 적용 → 센서 → 운영 정책)
-├── world/                 정상 공정값 월드 모델 v10, 외부 요인(습도·생산지시 교체), 현실성 판정
-├── twin/                  불량 메커니즘, 파라미터 사전 범위, 검사 정책 실행
-├── bench/                 탐지 모델 등록, history matching, 시험장, 실측 평가, 센서 실험, 물리식 회귀
-├── analysis/              로트 불량률 분포 비교
 ├── src/
 │   ├── config.py          경로·상수 (대상 설비, RPM 변경 시점, 세팅 지문, 입력 24열, 제외 열)
 │   ├── loading.py         원본 로딩(P1), 제공 라벨 판별, 대회 파일 ↔ 원본 재표준화 검증(P4)
@@ -69,7 +69,9 @@ bash run_simulator.sh      # 제4장 가상 사출기·모델 적용·센서·�
 │   ├── splits.py          샷 표(블록·사건·가동 초기), 분할 3종, assert_no_leak, fold 요약
 │   ├── models.py          LightGBM·CatBoost(2.2 베이스라인), RF(2.1.1 가이드북 재현). 고정 하이퍼파라미터. 실험 모델은 VARIANTS에 추가
 │   ├── autoencoder.py     샷 단위 오토인코더(PyTorch), 생산 흐름 production_stream, 과거 기준 샷, 적응형 비율, 공정 경보
-│   └── metrics.py         평가 지표: Recall@k(동점 기대값), Wilson CI, 사건 Recall, Lift, AP/AUROC, 원형 순열 p(모든 이동 정확 계산), 판정 분할 표
+│   ├── metrics.py         평가 지표: Recall@k(동점 기대값), Wilson CI, 사건 Recall, Lift, AP/AUROC, 원형 순열 p(모든 이동 정확 계산), 판정 분할 표
+│   ├── world/             (4장) 정상 공정값 월드 모델: 공정 흐름 통합, 초기 모델과 v4~v10 구성 요소, 외부 요소(습도·생산지시 교체), 현실성 판정
+│   └── simulator/         (4장) 가상 사출기: 불량 메커니즘·사전 범위·제품 프로필, 탐지 모델 등록, history matching, 시험장, 실측 평가, 센서, 물리식
 ├── docs/
 │   ├── 01_preprocessing.md        전처리 단계 P1~P13, "세팅"이란, 저장 파일, 운영 검문
 │   ├── 02_data_audit.md           측정 단위·기록 형식 감사 (RPM ×10, 배압, 0값 행, 세팅 불일치)
@@ -79,11 +81,11 @@ bash run_simulator.sh      # 제4장 가상 사출기·모델 적용·센서·�
 │   ├── 06_merged_dataset.md       병합데이터셋 파일·열 정의와 사용 시 주의점
 │   ├── 08_autoencoder.md          오토인코더 설계·선택 규칙·결과·한계, 확장 방법, 최종 모델(run_final)
 │   ├── 09_rg3_detection_limits.md RG3 불량을 공정 데이터로 선별할 수 없는 근거와 운영 제안
-│   ├── 10_simulator.md            제4장 가상 사출기·현장 활용: 보고서 절별 명령과 결과 파일
+│   ├── 10_simulator.md            보고서 4장 가상 사출기·현장 활용: 구성, 절별 실행 단계와 결과 파일
 │   ├── guide/                     팀 합의 평가 설계 가이드와 평가지표 정의
 │   └── archive/                   이전 정리본과 이전 구성(라벨 5,230행)의 평가 결과
 └── outputs/               실행 시 생성 (data/, data/set_aside/, splits/, figures/, eval/, eval_no_rpm/, eval_variants/,
-                           autoencoder/, final/, shap/, merged/)
+                           autoencoder/, final/, shap/, merged/, world/, factors/, simulator/)
 ```
 
 ## 데이터 구성

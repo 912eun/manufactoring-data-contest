@@ -3,42 +3,42 @@
 보고서 제4장(현장 활용방안)과 제5장에서 인용한 결과를 만드는 코드와 결과 파일입니다.
 
 ```bash
-bash run_simulator.sh          # 학습된 월드 모델·history matching 결과가 있으면 재사용
-FULL=1 bash run_simulator.sh   # 처음부터 (노트북 기준 수 시간)
+python run_world.py        # 4.2 월드 모델 (체크포인트가 있으면 학습은 건너뜀, --retrain이면 다시)
+python run_factors.py      # 4.1③ 공정값 밖 요인 (습도·생산지시 교체), 물리식 회귀
+python run_simulator.py    # 4.2~4.5 가상 사출기 (단계별: --step calibrate|realism|testbed|recall|transfer|regime|sensors|rules)
 ```
 
 ## 구성
 
-| 폴더 | 내용 |
+| 위치 | 내용 |
 |---|---|
-| `world/` | 정상 공정값 월드 모델 v10 (같은 공장 사출기 13대로 학습, GRU 혼합·RevIN·이산화 우도·유지/이동 상태), 외부 요인 테이블, 현실성 판정 |
-| `twin/` | 불량 메커니즘 (벤트 막힘 → 가스 → 미성형, 재료 수분, 설비 급변, 기동·교체 초기 불량, 로트 성향), 파라미터 사전 범위, 검사 정책 실행 |
-| `bench/` | 탐지 모델 등록(`detectors.py`), history matching, 시험장(`wm_lab.py`), 실측 평가(`run.py`), 센서 실험, 물리식 회귀 |
-| `analysis/` | 로트 불량률 분포 비교 |
+| `run_world.py` | 공정 흐름 통합 → 외부 요소 테이블 → 월드 모델 v10 학습 → 체크포인트 반분 선택 → 현실성 판정 |
+| `run_factors.py` | 습도 로트 위험, 생산지시 교체 직후 급변, 물리식 회귀 |
+| `run_simulator.py` | history matching → 가상 150일 모델 적용·정책 → Recall → 실측 전이 평가 → 설정 구간 → 센서 → 경보 규칙 |
+| `src/world/` | 월드 모델(`model.py` 초기 모델, `v4.py`~`v10.py` 구성 요소가 차례로 쌓임), 공정 흐름 통합(`data.py`), 외부 요소(`factors.py`, `factors2.py`, `lot_risk.py`), 현실성 판정(`jumps2.py`) |
+| `src/simulator/` | 불량 메커니즘(`mechanism.py`), 파라미터 사전 범위(`priors.py`), 제품 프로필(`profile.py`), 하루 실행(`day.py`), 검사 정책(`policies.py`), 탐지 모델 등록(`detectors.py`), history matching(`history_match.py`), 시험장(`testbed.py`, `testbed_recall.py`), 실측 평가(`real_eval.py`), 설정 구간(`regime.py`), 센서(`sim_dataset.py`, `sim_model.py`, `sensor_sensitivity.py`), 물리식(`physics.py`), 로트 분포(`lot_dispersion.py`) |
 
-## 보고서 절과 코드·결과 대응
+## 보고서 절과 실행 단계·결과 파일
 
-| 보고서 | 명령 | 결과 파일 (`outputs/`) |
+| 보고서 | 실행 | 결과 파일 (`outputs/`) |
 |---|---|---|
-| 4.1③ 습도 1SD당 로트 불량 1.30배 | `python -m world.lot_risk` | `world/pipeline_risk.csv` |
-| 4.1③ 생산지시 교체 직후 50샷에 급변 42% | `python -m world.factors2` | `world/factors2_shot.csv` |
-| 4.1③ 물리식 회귀 (충전 시간–사출속도) | `python -m bench.physics monthout` | `bench/physics_monthout.csv` |
-| 4.1③ 물리식 모델의 가스 경고 | `python -m bench.run falsealarm --models=physics_ad --tag=phys` | `bench/phys_e1_by_reason.csv` |
-| 4.2.1 월드 모델 | `python -m world.data` → `world.v10 train` → `world.v10 split` | `world/v10/ckpt/iter_2000.pt`, `world/v10/split_select.csv` |
-| 4.2.2 history matching (400 → 156조합) | `HM_LOTDEF=order python -m bench.history_match --v5` | `twin/v5/hm_all.csv`, `hm_accepted.csv`, `hm_summary.csv` |
-| 4.2.3 흔들림·구분 점수·급변 건수 | `python -m world.jumps2` | `world/jumps/compare_dev.csv` |
-| 4.2.3 가상 로트 불량률·로트 간 퍼짐 | `python -m analysis.lot_dispersion` | `bench/lot_dispersion.csv` |
-| 4.2.3 생성 공정값의 물리 관계 | `python -m bench.physics world` | `bench/physics_world.csv` |
-| 4.3.2 가상 150일 유형별 검출·ARL0 | `python -m bench.wm_lab --days=150 --models=...` | `bench/wm_v5_models.csv`, `wm_v5_arl.csv` |
-| 4.3.2 Recall@검사비율 | `python -m bench.wm_recall --days=150 --models=final_sim_clean,final_deploy --tag=simae` | `bench/simae_wm_recall.csv` |
-| 4.3.3 가상 학습 모델의 실측 성능 | `python -m bench.run all --models=final_ae,final_sim_clean` | `bench/e1_falsealarm.csv`, `e1_by_reason.csv`, `e2_inject.csv` |
-| 4.3.4 설정 구간 의존성 | `python -m bench.regime` | `bench/regime_check.csv` |
-| 4.4 센서 추가 효과 | `python -m bench.sim_dataset` → `bench.sim_model` | `sim_model/recall.csv`, `sensor_gain.csv`, `types.csv` |
-| 4.4 센서 측정 방식·정밀도 | `python -m bench.sensor_sensitivity` | `sim_model/sensor_sensitivity.csv` |
-| 4.5.1 검사 정책 P0~P4 | `python -m bench.wm_lab --days=150 --models=...` | `bench/wm_v5_gain.csv`, `wm_v5_policies.csv` |
-| 4.5.2 설정 변경 직후 경보 | `python -m bench.wm_lab --conditions --days=30` | `bench/wm_v5_conditions.csv` |
+| 4.1③ 습도 1SD당 로트 불량 1.30배 | `run_factors.py` | `factors/humidity_lot_risk.csv` |
+| 4.1③ 생산지시 교체 직후 50샷에 급변 42% | `run_factors.py` | `factors/order_change_shot.csv` |
+| 4.1③ 물리식 회귀 (충전 시간–사출속도) | `run_factors.py` | `factors/physics_monthout.csv` |
+| 4.1③ 물리식 모델의 가스 경고 | `run_simulator.py --step transfer` | `simulator/phys_e1_by_reason.csv` |
+| 4.2.1 월드 모델 | `run_world.py` | `world/v10/ckpt/iter_2000.pt`, `world/v10/split_select.csv` |
+| 4.2.2 history matching (400 → 156조합) | `run_simulator.py --step calibrate` | `simulator/v5/hm_all.csv`, `hm_accepted.csv`, `hm_summary.csv` |
+| 4.2.3 흔들림·구분 점수·급변 건수 | `run_world.py` | `world/jumps/compare_dev.csv` |
+| 4.2.3 가상 로트 불량률·로트 간 퍼짐, 물리 관계 | `run_simulator.py --step realism` | `simulator/lot_dispersion.csv`, `simulator/physics_world.csv` |
+| 4.3.2 가상 150일 유형별 검출·ARL0 | `run_simulator.py --step testbed` | `simulator/wm_v5_models.csv`, `wm_v5_arl.csv` |
+| 4.3.2 Recall@검사비율 | `run_simulator.py --step recall` | `simulator/simae_wm_recall.csv` |
+| 4.3.3 가상 학습 모델의 실측 성능 | `run_simulator.py --step transfer` | `simulator/e1_falsealarm.csv`, `e1_by_reason.csv`, `e2_inject.csv` |
+| 4.3.4 설정 구간 의존성 | `run_simulator.py --step regime` | `simulator/regime_check.csv` |
+| 4.4 센서 추가 효과·측정 방식·정밀도 | `run_simulator.py --step sensors` | `simulator/sim_model/recall.csv`, `sensor_gain.csv`, `types.csv`, `sensor_sensitivity.csv` |
+| 4.5.1 검사 정책 P0~P4 | `run_simulator.py --step testbed` | `simulator/wm_v5_gain.csv`, `wm_v5_policies.csv` |
+| 4.5.2 설정 변경 직후 경보 | `run_simulator.py --step rules` | `simulator/wm_v5_conditions.csv` |
 
-## 탐지 모델 (`bench/detectors.py`)
+## 탐지 모델 (`src/simulator/detectors.py`)
 
 | 이름 | 내용 | 쓰는 곳 |
 |---|---|---|
