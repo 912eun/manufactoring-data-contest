@@ -96,7 +96,7 @@ def score_with(m: ShotAE, ps: pd.DataFrame) -> pd.DataFrame:
         risk_pct=np.searchsorted(ho_raw, raw, side="right") / len(ho_raw),
         ratio_pct=np.where(ratio.isna(), np.nan, np.searchsorted(ho_ratio, ratio.fillna(0), side="right") / len(ho_ratio)))
     out.attrs.update(thr_alarm=float(np.quantile(ho_ratio, ALARM_Q)), thr_now=float(np.quantile(ho_ratio, NOW_Q)),
-                     ho_raw=ho_raw)
+                     ho_raw=tuple(ho_raw))   # ndarray를 attrs에 두면 pandas 2.2 concat·repr에서 ValueError
     return out
 
 
@@ -196,7 +196,7 @@ def main() -> None:
         rk, ak = ("final", p, *RANK_CONFIG[p], t_end), ("final", p, *ALARM_CONFIG[p], t_end)
         rs, as_ = score_with(models[rk], ps), score_with(models[ak], ps)
         for role, k, s in (("rank", rk, rs), ("alarm", ak, as_)):
-            models[k].save(OUT / f"ae_{role}_{p}.pt", inputs=k[2], period_days=k[3], holdout_scores=s.attrs["ho_raw"],
+            models[k].save(OUT / f"ae_{role}_{p}.pt", inputs=k[2], period_days=k[3], holdout_scores=np.asarray(s.attrs["ho_raw"]),
                            threshold_alarm=s.attrs["thr_alarm"], threshold_now=s.attrs["thr_now"])
             info.append(dict(product=p, role=role, inputs=k[2], n_inputs=len(models[k].cols),
                              period=f"{k[3]}d" if k[3] else "all", ref_shots=len(refs[k]), ref_start=refs[k]["ts"].min(),
