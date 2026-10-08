@@ -15,6 +15,7 @@ python run_autoencoder.py  # 샷 단위 오토인코더(PyTorch): 보간으로 �
 python run_final.py        # 최종 모델: 입력 검문 + 불량률 대응표 + AE 학습·저장 + 외삽 기간 예측 파일 → outputs/final/ (약 10분)
 python run_shap.py         # (해석) 최종 순위 모델 SHAP → outputs/shap/
 python build_merged.py     # (선택) 병합데이터셋: 대회 파일 + 원본 메타 열, 외삽셋 → outputs/merged/
+bash run_simulator.sh      # 제4장 가상 사출기·모델 적용·센서·운영 정책 (재현 안내: docs/10_simulator.md)
 ```
 
 - **데이터 위치:** 레포 안 `dataset/`을 기본으로 씁니다(환경변수 `MFG_DATA_DIR` → 레포 안 `dataset/` → 레포 옆 `../dataset/` 순서). GitHub 100MB 제한 때문에 `unlabeled_data.csv`와 KAMP #56 원본은 `.csv.gz`로만 올라가 있고, 코드가 압축본을 그대로 읽습니다(`src/config.data_file`).
@@ -38,6 +39,11 @@ python build_merged.py     # (선택) 병합데이터셋: 대회 파일 + 원본
 ├── build_merged.py        병합데이터셋 생성 (단독 실행, src/ 미사용. 열 설명은 docs/06)
 ├── CLAUDE.md              Claude Code 작업 규칙 (평가 가이드 준수, 설계안 먼저 승인)
 ├── requirements.txt       실행 확인된 패키지 버전 (Python 3.13.5)
+├── run_simulator.sh       제4장 재현 스크립트 (가상 사출기 구성 → 모델 적용 → 센서 → 운영 정책)
+├── world/                 정상 공정값 월드 모델 v10, 외부 요인(습도·생산지시 교체), 현실성 판정
+├── twin/                  불량 메커니즘, 파라미터 사전 범위, 검사 정책 실행
+├── bench/                 탐지 모델 등록, history matching, 시험장, 실측 평가, 센서 실험, 물리식 회귀
+├── analysis/              로트 불량률 분포 비교
 ├── src/
 │   ├── config.py          경로·상수 (대상 설비, RPM 변경 시점, 세팅 지문, 입력 24열, 제외 열)
 │   ├── loading.py         원본 로딩(P1), 제공 라벨 판별, 대회 파일 ↔ 원본 재표준화 검증(P4)
@@ -56,6 +62,7 @@ python build_merged.py     # (선택) 병합데이터셋: 대회 파일 + 원본
 │   ├── 06_merged_dataset.md       병합데이터셋 파일·열 정의와 사용 시 주의점
 │   ├── 08_autoencoder.md          오토인코더 설계·선택 규칙·결과·한계, 확장 방법, 최종 모델(run_final)
 │   ├── 09_rg3_detection_limits.md RG3 불량을 공정 데이터로 선별할 수 없는 근거와 운영 제안
+│   ├── 10_simulator.md            제4장 가상 사출기·현장 활용: 보고서 절별 명령과 결과 파일
 │   ├── guide/                     팀 합의 평가 설계 가이드와 평가지표 정의
 │   └── archive/                   이전 정리본과 이전 구성(라벨 5,230행)의 평가 결과
 └── outputs/               실행 시 생성 (data/, data/set_aside/, splits/, eval/, eval_no_rpm/, autoencoder/, final/, merged/)
