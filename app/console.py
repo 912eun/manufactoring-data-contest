@@ -3,10 +3,12 @@
 디자인: ISA-101 고성능 HMI 원칙 — 회색 바탕, 정상 설비는 회색, 색은 이상 상태에만(빨강 = 경보·이상, 호박색 = 주의), 색과 모양을 함께 씀.
          값은 정상 범위 띠 위의 지침(아날로그 표시)으로. 핵심 지표 5개. 아이콘은 Lucide(MIT) 선 아이콘, 버튼은 Material 아이콘.
 화면: 상단 상태줄(시각·라인·경보 수) → 왼쪽 경보 목록 / 가운데 사출성형기 측면도(부위·공정 단계 이상) / 오른쪽 이상 항목 지침
-     → 검사 대기열(결과 입력·기록 내보내기)
+     → 검사 대기열 → 검사 결과 입력·기록 내보내기(CSV)
 판정  부위 색   : 센서마다 같은 세션 직전 30샷 대비 로버스트 z (|z| ≥ 3 주의, ≥ 6 이상). 기준폭 = max(IQR/1.349, 기록 해상도 × 2)
       경보      : 팀 최종 AE 배포 설정(run_final.py 경보 모델, 같은 세션 기준 비율 > holdout 99.5%). 경보 시 AE 원인 후보 부위에 순위 표시
-      검사 규칙 : 시험장에서 검증한 운영 규칙(P3) — 경보 샷과 다음 2샷 + 냉간 기동·생산지시 교체 후 N샷 + 습도 가중 표본(기본 1% × 1.30^습도z)
+      검사 규칙 : 시험장에서 검증한 최종 검사 정책(twin/policy.py P3와 같음) — 경보 샷 + 냉간 기동·생산지시 교체 후 N샷 + 습도 가중 표본(기본 1% × 1.30^습도z),
+                  어떤 사유로 검사한 샷이든 불량이 확인되면 직전 10샷 소급 + 이후 10샷 추가 검사.
+                  불량 확인 = 작업자가 입력한 검사 결과(가스·미성형·기타 불량). 입력이 없는 샷은 재생 데이터의 실제 라벨(y = 1)을 결과로 본다
 데이터: CN7·RG3 실측 공정 흐름 재생 (운영은 실측 기준). 점수·원인 후보는 app/export_data.py가 미리 계산.
 실린더 구역 번호: 1구역이 노즐 쪽(기록 온도가 1구역 285°C → 6구역 235°C로 낮아짐).
 """
@@ -61,7 +63,8 @@ STAGES = [
 LINES = {"CN7": "CN7 라인", "RG3": "RG3 라인"}
 RH_RR = 1.30
 RESULTS = ["대기", "양품", "가스", "미성형", "기타 불량"]
-PRIORITY = {"모델 경보": 1, "기동·교체 후": 2, "습도 가중 표본": 3}
+PRIORITY = {"모델 경보": 1, "불량 확인 후 추가": 2, "기동·교체 후": 3, "습도 가중 표본": 4}
+RETRO_N = 10                                                         # 불량 확인 시 앞뒤 추가 검사 샷 수 (twin/policy.py retro_n)
 Z_WARN, Z_BAD = 3.0, 6.0
 
 # ISA-101 팔레트: 정상 = 회색 계열, 이상만 색
@@ -148,12 +151,28 @@ def load():
     return out, thr
 
 
-def insp_reason(g, startup_n, rand_rate):
+def insp_reason(g, startup_n, rand_rate, retro_n=RETRO_N, bad=None):
+    """(검사 사유, 검사 요청 시각). 시뮬레이터 정책(twin/policy.py)과 같은 순서로 샷을 따라가며 정한다.
+    검사한 샷이 불량이면(재생에서는 실제 라벨) 같은 날 직전 retro_n샷을 소급 검사하고 이후 retro_n샷도 검사한다.
+    소급 검사의 요청 시각은 불량이 확인된 샷의 시각 → 그 전에는 대기열에 나타나지 않는다."""
     w = g["warn"].to_numpy()
-    alarm = w | np.r_[False, w[:-1]] | np.r_[False, False, w[:-2]]
     start = g["since_restart"].to_numpy() < startup_n
     samp = g["u"].to_numpy() < rand_rate * RH_RR ** g["rh"].fillna(0).to_numpy()
-    return np.select([alarm, start, samp], ["모델 경보", "기동·교체 후", "습도 가중 표본"], "")
+    reason = np.select([w, start, samp], ["모델 경보", "기동·교체 후", "습도 가중 표본"], "").astype(object)
+    ts = g["ts"].to_numpy(); at = ts.copy()
+    if bad is None:
+        bad = (g["y"] == 1).to_numpy() if "y" in g else np.zeros(len(g), bool)
+    date = g["date"].to_numpy()
+    fwd_until, fwd_date = -1, None
+    for t in range(len(g)):
+        if reason[t] == "" and t <= fwd_until and date[t] == fwd_date:
+            reason[t] = "불량 확인 후 추가"
+        if reason[t] != "" and bad[t]:
+            for i in range(max(0, t - retro_n), t):
+                if reason[i] == "" and date[i] == date[t]:
+                    reason[i], at[i] = "불량 확인 후 추가", ts[t]
+            fwd_until, fwd_date = t + retro_n, date[t]
+    return reason, at
 
 
 def var_level(r, f):
@@ -343,7 +362,7 @@ def board_html(p, h, stt, sub, r, events, kpi, thr, queue):
                 f'<span>{icon("lot", C["ink2"], 15)} 생산지시 {esc(r["lot"])}</span>'
                 f'<span>{icon("humidity", C["ink2"], 15)} 습도 z {rh:+.1f} · 표본 ×{RH_RR ** rh:.2f}</span>')
     body = machine_svg(r) if r is not None else '<div class="empty big">이 라인은 지금 가동하지 않습니다.</div>'
-    reason_icon = {"모델 경보": ("alarm", C["bad"]), "기동·교체 후": ("restart", C["warn"]), "습도 가중 표본": ("humidity", C["ink3"])}
+    reason_icon = {"모델 경보": ("alarm", C["bad"]), "불량 확인 후 추가": ("inspect", C["bad"]), "기동·교체 후": ("restart", C["warn"]), "습도 가중 표본": ("humidity", C["ink3"])}
     q_html = "".join(f'<li>{icon(*reason_icon[rs], 16)}<span class="t">{ts:%H:%M:%S}</span><span>{esc(rs)}{(" · " + esc(c_)) if c_ else ""}</span></li>'
                      for ts, rs, c_ in queue) or '<li class="empty">대기 중인 검사가 없습니다.</li>'
     ranks = ae_ranks(r) if r is not None else {}
@@ -388,12 +407,26 @@ li .t{{color:{C["ink2"]};font-size:12.5px;flex:none}}
 
 
 data, THR = load()
-STARTUP_N, RAND_RATE = 30, 0.01                                      # 운영 규칙 기본값 (시험장에서 검증한 P3)
+STARTUP_N, RAND_RATE = 30, 0.01                                      # 최종 검사 정책 기본값 (시험장에서 검증한 P3)
 SPEED, TICK = 60, 1.0                                                # 1초에 실측 60초 진행
 SKIP_GAP = 600                                                       # 두 라인 모두 10분 넘게 샷이 없으면 다음 샷 직전으로 건너뜀
 START = pd.Timestamp("2020-10-16 03:45:00")                          # 처음 화면을 연 시점의 재생 위치 (경보가 있는 구간)
+DEFECT_RESULTS = {"가스", "미성형", "기타 불량"}
+st.session_state.setdefault("results", {})                         # "제품|샷 시각" → {라인, 샷 시각, 검사 사유, 결과, 입력 시각}
+
+
+def shot_key(p, ts):
+    return f"{p}|{pd.Timestamp(ts).isoformat()}"
+
+
 for p in data:
-    data[p]["insp"] = insp_reason(data[p], STARTUP_N, RAND_RATE)
+    g = data[p]
+    bad = (g["y"] == 1).to_numpy() if "y" in g else np.zeros(len(g), bool)
+    entered = {k: v["결과"] for k, v in st.session_state.results.items() if k.startswith(p + "|")}
+    if entered:                                                      # 입력한 검사 결과가 라벨보다 우선
+        keys = [shot_key(p, t) for t in g["ts"]]
+        bad = np.array([(entered[k] in DEFECT_RESULTS) if k in entered else b for k, b in zip(keys, bad)])
+    data[p]["insp"], data[p]["insp_at"] = insp_reason(g, STARTUP_N, RAND_RATE, bad=bad)
 ALL_TS = np.sort(np.concatenate([g["ts"].to_numpy() for g in data.values()]))
 st.session_state.setdefault("clock", START)
 
@@ -421,7 +454,7 @@ def line_status(p, h, clock):
         return "정지", f"마지막 샷 {cur['ts']:%H:%M} 이후 생산 기록 없음", cur
     w = h[h["warn"]].tail(1)
     if len(w) and w.index[0] >= h.index[-3]:
-        return "경보", "그 샷과 다음 2샷 검사 · 그림에 표시된 부위부터 점검", w.iloc[0]
+        return "경보", "경보 샷 검사 · 불량이면 앞뒤 10샷 추가 · 그림에 표시된 부위부터 점검", w.iloc[0]
     if cur["since_restart"] < STARTUP_N:
         return "주의", f"{cur['restart_kind']} 후 {int(cur['since_restart']) + 1}샷째 — 검사 구간 {STARTUP_N}샷", cur
     return "정상", (f"경보 점수 {cur['score']:.2f} / 경보선 {THR[p]:.2f}" if pd.notna(cur["score"]) else "세션 초반 — 기준 샷을 모으는 중"), cur
@@ -451,7 +484,7 @@ def render(clock, line_key, right_html, show_label=False, height=1230):
     info = {p: (h,) + line_status(p, h, clock) for p, h in today.items()}
     p = header(line_key, info, right_html)
     h, stt, sub, r = info[p]
-    pend = h[h["insp"] != ""]
+    pend = h[(h["insp"] != "") & (h["insp_at"] <= clock)]
     ct = h["Cycle_Time"].tail(1)
     kpi = [("오늘 생산", f"{len(h):,}", "샷"),
            ("경보", f"{int(h['warn'].sum())}", f"경보선 {THR[p]:.2f}"),
@@ -483,6 +516,50 @@ def render(clock, line_key, right_html, show_label=False, height=1230):
     components.html(board_html(p, h, stt, sub, r, events, kpi, THR[p], queue), height=height, scrolling=False)
 
 
+def results_panel(clock_key):
+    """검사 대기열의 샷에 검사 결과를 입력하고 기록을 CSV로 내보낸다. 불량을 입력하면 앞뒤 10샷 추가 검사가 대기열에 생긴다."""
+    @st.fragment
+    def panel():
+        clock = st.session_state[clock_key]
+        day = clock.normalize()
+        rows = []
+        for p, g in data.items():
+            h = g[(g["ts"] >= day) & (g["ts"] <= clock) & (g["insp"] != "") & (g["insp_at"] <= clock)]
+            for _, rr in h.iterrows():
+                k = shot_key(p, rr["ts"])
+                rows.append({"key": k, "라인": p, "샷 시각": rr["ts"].strftime("%H:%M:%S"), "검사 사유": rr["insp"],
+                             "결과": st.session_state.results.get(k, {}).get("결과", "대기"), "_p": PRIORITY[rr["insp"]], "_ts": rr["ts"]})
+        st.markdown(f"<div style='font-weight:600;font-size:15px;margin:8px 0 4px'>검사 결과 입력 · {clock:%Y-%m-%d %H:%M} 기준</div>"
+                    f"<div style='font-size:12.5px;color:{C['ink2']};margin-bottom:6px'>불량(가스·미성형·기타)을 입력하면 같은 날 앞뒤 10샷이 "
+                    "'불량 확인 후 추가' 사유로 대기열에 들어갑니다.</div>", unsafe_allow_html=True)
+        c = st.columns([5, 1.3, 1.6], vertical_alignment="bottom")
+        if not rows:
+            c[0].caption("지금 시점까지 검사 대상이 없습니다.")
+        else:
+            df = pd.DataFrame(rows).sort_values(["결과", "_p", "_ts"], key=lambda x: x.ne("대기") if x.name == "결과" else x,
+                                                ascending=[True, True, False]).head(30)
+            with c[0].form("result_form", border=False):
+                ed = st.data_editor(df[["key", "라인", "샷 시각", "검사 사유", "결과"]], hide_index=True, use_container_width=True, height=260,
+                                    column_config={"key": None, "결과": st.column_config.SelectboxColumn("결과", options=RESULTS, required=True)},
+                                    disabled=["라인", "샷 시각", "검사 사유"], key=f"ed_{clock_key}")
+                if st.form_submit_button("결과 저장", icon=":material/save:"):
+                    now = pd.Timestamp.now().strftime("%Y-%m-%d %H:%M:%S")
+                    for _, e in ed.iterrows():
+                        if e["결과"] != "대기":
+                            src = df.loc[df["key"] == e["key"]].iloc[0]
+                            st.session_state.results[e["key"]] = {"라인": e["라인"], "샷 시각": src["_ts"].strftime("%Y-%m-%d %H:%M:%S"),
+                                                                  "검사 사유": e["검사 사유"], "결과": e["결과"], "입력 시각": now}
+                        else:
+                            st.session_state.results.pop(e["key"], None)
+                    st.rerun(scope="app")
+        c[1].button("새로 고침", icon=":material/refresh:", use_container_width=True, key=f"rf_{clock_key}")
+        log = pd.DataFrame(list(st.session_state.results.values()), columns=["라인", "샷 시각", "검사 사유", "결과", "입력 시각"])
+        c[2].download_button("검사 기록 내보내기", log.sort_values("샷 시각").to_csv(index=False).encode("utf-8-sig"),
+                             file_name="inspection_log.csv", mime="text/csv", icon=":material/download:", use_container_width=True,
+                             disabled=log.empty, key=f"dl_{clock_key}")
+    panel()
+
+
 MODES = {"live": ":material/sensors: 실시간", "demo": ":material/tune: 데모 확인"}
 mode = st.segmented_control("화면", list(MODES), default="live", format_func=MODES.get, key="mode", label_visibility="collapsed") or "live"
 
@@ -496,6 +573,7 @@ if mode == "live":
                  "<style>@keyframes pl{0%,100%{opacity:1}50%{opacity:.25}}</style>")
         render(clock, "line_live", right)
     live()
+    results_panel("clock")
 
 else:
     days = pd.concat([g.groupby("date").agg(shots=("ts", "size"), warns=("warn", "sum"), bad=("y", lambda x: int((x == 1).sum()))).assign(product=p)
@@ -540,3 +618,4 @@ else:
                  f"<br><span style='font-family:IBM Plex Mono,monospace;font-size:20px;font-weight:600'>{clock:%H:%M:%S}</span>")
         render(clock, "line_demo", right, show_label=show_label)
     demo()
+    results_panel("demo_clock")
