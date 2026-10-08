@@ -1,7 +1,8 @@
 """평가 분할 3종 생성과 자기 검사 (docs/guide/eval_period_design_guide.md, 부록 §2~§5, §10).
 
-결정 사항 (2026-10-04 합의):
-- 구간: 라벨 5,230행 전체를 보간 구간으로 사용. 독립 외삽 평가 없음 (추가 라벨은 이미 모델 선택에 쓰였음).
+결정 사항 (2026-10-04 재합의, docs/03_evaluation_design.md):
+- 구간: 보간 = 대회 제공 기간 라벨(1,197샷). 외삽 = 원본에만 있는 10/27~11/06(1,427샷), 최종 확인용으로만 쓰고
+  모델·피처·임계 선택에 쓰지 않는다. 분할 3종은 보간 구간 안에서만 만든다.
 - 평가 단위: 샷 (= 제품별 TimeStamp). 모든 샷에서 LH/RH의 24개 공정값이 같으므로 한쪽이라도 불량이면 샷 불량.
 - 블록: 같은 제품에서 샷 간격이 30분을 넘으면 새 블록.
 - 분할: forward(주) / block_out(보조) / group5(상한 진단). 모든 모델은 이 CSV만 읽는다.
@@ -10,10 +11,9 @@ import numpy as np
 import pandas as pd
 from sklearn.model_selection import StratifiedKFold
 
-from .config import (BLOCK_GAP_MIN, EQUIP, EVENT_GAP, MIN_TEST_SHOTS, SEED, STARTUP_SHOTS)
-from .loading import read_raw
+from .config import (BLOCK_GAP_MIN, EVENT_GAP, MIN_TEST_SHOTS, SEED, STARTUP_SHOTS)
 
-# 원본 공정값 25열 (대회 입력 24열 + 절환 위치). 같은 샷 확인·lag 자기상관·중복 대조에 쓴다.
+# 원본 공정값 25열 (대회 입력 24열 + 절환 위치). 같은 샷 확인·lag 자기상관에 쓴다.
 PROCESS_COLS = [
     "Injection_Time", "Filling_Time", "Plasticizing_Time", "Cycle_Time", "Clamp_Close_Time",
     "Cushion_Position", "Switch_Over_Position", "Plasticizing_Position", "Clamp_Open_Position",
@@ -25,7 +25,8 @@ PROCESS_COLS = [
 ]
 
 
-def build_shots(rows: pd.DataFrame) -> pd.DataFrame:
+def build_shots(rows: pd.DataFrame, interval: str = "interpolation") -> pd.DataFrame:
+    """라벨 행 → 샷 표(블록·사건·가동 초기 표시). interval: 보간(제공 기간) / 외삽(이후 기간)."""
     # 샷 단위로 올리기 전에 LH/RH 공정값이 실제로 같은지 확인
     n_distinct = rows.groupby(["product", "ts"])[PROCESS_COLS].nunique().max(axis=1)
     assert (n_distinct <= 1).all(), "같은 샷 안에서 LH/RH 공정값이 다른 경우가 있음"
@@ -36,8 +37,7 @@ def build_shots(rows: pd.DataFrame) -> pd.DataFrame:
              sides=("side", lambda s: "+".join(sorted(s))),
              bad_sides=("side", lambda s: "+".join(sorted(s[rows.loc[s.index, "y"] == 1]))),
              lots=("lot", lambda s: ";".join(sorted(set(s)))),
-             setting_ok=("setting_ok", "all"),
-             label_source=("label_source", "first"))  # 대회 파일 연결 기준 (preprocess P3)
+             setting_ok=("setting_ok", "all"))
         .reset_index()
         .sort_values(["product", "ts"], kind="mergesort")
     )
@@ -48,14 +48,15 @@ def build_shots(rows: pd.DataFrame) -> pd.DataFrame:
     shots["block_id"] = (gap_min > BLOCK_GAP_MIN).groupby(shots["product"]).cumsum().astype(int)
     shots["pos_in_block"] = shots.groupby(["product", "block_id"]).cumcount()
     shots["startup"] = shots["pos_in_block"] < STARTUP_SHOTS
-    shots["interval"] = "interpolation"  # B안: 전체 보간, 독립 외삽 없음
+    shots["interval"] = interval
 
     # 사건 id: 같은 블록 안에서 EVENT_GAP 샷 이내로 이어진 불량 샷 묶음
     shots["event_id"] = ""
+    tag = "" if interval == "interpolation" else "x"   # 외삽 사건 id는 보간과 겹치지 않게 x를 붙인다
     for (prod, blk), g in shots[shots["y"] == 1].groupby(["product", "block_id"]):
         new_event = g["order_idx"].diff().fillna(EVENT_GAP + 1) > EVENT_GAP
         ids = new_event.cumsum()
-        shots.loc[g.index, "event_id"] = [f"{prod}_b{blk}_e{i}" for i in ids]
+        shots.loc[g.index, "event_id"] = [f"{prod}_{tag}b{blk}_e{i}" for i in ids]
     assert shots["shot_id"].is_unique
     return shots.reset_index(drop=True)
 
@@ -161,19 +162,3 @@ def fold_summary(split_df: pd.DataFrame) -> pd.DataFrame:
             "status": status,
         })
     return pd.DataFrame(rows)
-
-
-def unlabeled_duplicates(rows: pd.DataFrame) -> pd.DataFrame:
-    """미라벨 파일 안에 다른 _id로 다시 들어 있는 라벨 샷 (부록 §3: 학습 전 제거 대상)."""
-    cols = ["_id", "TimeStamp", "PART_NAME", "EQUIP_NAME"] + PROCESS_COLS
-    u = read_raw("unlabeled_data.csv")[cols]
-    u = u[(u["EQUIP_NAME"] == EQUIP) & u["PART_NAME"].str.contains("CN7|RG3")].copy()
-    u["ts"] = pd.to_datetime(u["TimeStamp"])
-    # 미라벨 원본과 비교하므로 RPM은 보정 전 원값(rpm_raw)으로 맞춘다
-    key = rows.assign(Average_Screw_RPM=rows["rpm_raw"])
-    key = key[["ts", "PART_NAME"] + PROCESS_COLS].drop_duplicates(["ts", "PART_NAME"])
-    m = u.merge(key, on=["ts", "PART_NAME"], suffixes=("", "_lab"))
-    same = np.all([np.isclose(m[c], m[c + "_lab"]) for c in PROCESS_COLS], axis=0)
-    assert same.all(), "시각·품목은 같은데 공정값이 다른 미라벨 행이 있음 — 수동 확인 필요"
-    m["product"] = m["PART_NAME"].str[:3]
-    return m[["_id", "product", "TimeStamp", "PART_NAME"]]

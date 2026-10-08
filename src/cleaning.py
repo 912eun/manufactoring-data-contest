@@ -43,28 +43,50 @@ def _common(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-def load_labeled_rows() -> pd.DataFrame:
+def _original_labeled() -> tuple[pd.DataFrame, pd.DataFrame]:
+    """원본 labeled_data.csv 를 (제공 기간, 이후 기간)으로 나눈다.
+
+    제공 = 대회 라벨 파일이 _id로 가리키는 원본 행. 이후 = 원본에만 있는 나머지 행(외삽셋).
+    """
     df = _common(_target(read_raw("labeled_data.csv")))
     df["y"] = df["PassOrFail"].map({"Y": 0, "N": 1})
     assert df["y"].notna().all(), "PassOrFail에 Y/N 외 값이 있음"
     df["y"] = df["y"].astype(int)
-    df["label_source"] = np.where(df["_id"].isin(provided_label_ids()), "provided", "extra")
-    assert len(df) == EXPECTED["labeled_rows"] and df["y"].sum() == EXPECTED["labeled_defects"]
-    assert (df["label_source"] == "provided").sum() == EXPECTED["provided_rows"]
     assert not df["second_stream"].any() and not df["invalid_cycle"].any()
-    end = df[df["label_source"] == "provided"].groupby("product")["ts"].max()
-    extra = df[df["label_source"] == "extra"]
-    assert (extra["ts"] > extra["product"].map(end)).all(), "추가 라벨이 제공 라벨 기간 안에 있음"
-    return df.reset_index(drop=True)
+    provided = df["_id"].isin(provided_label_ids())
+    lab, ext = df[provided].reset_index(drop=True), df[~provided].reset_index(drop=True)
+    assert len(lab) == EXPECTED["labeled_rows"] and lab["y"].sum() == EXPECTED["labeled_defects"]
+    assert len(ext) == EXPECTED["external_rows"] and ext["y"].sum() == EXPECTED["external_defects"]
+    end = lab.groupby("product")["ts"].max()
+    assert (ext["ts"] > ext["product"].map(end)).all(), "외삽셋 행이 제공 라벨 기간 안에 있음"
+    return lab, ext
+
+
+def load_labeled_rows() -> pd.DataFrame:
+    """P3: 라벨 행 = 대회 제공 라벨 파일에 원본을 붙인 것(제공 기간)만."""
+    return _original_labeled()[0]
+
+
+def load_external_rows() -> pd.DataFrame:
+    """P3: 외삽셋 = 원본에만 있는 제공 기간 이후의 라벨 행. 학습·분할에 쓰지 않는다."""
+    return _original_labeled()[1]
 
 
 def load_unlabeled_rows(labeled: pd.DataFrame | None = None) -> pd.DataFrame:
     df = _common(_target(read_raw("unlabeled_data.csv")))
     if labeled is None:
         labeled = load_labeled_rows()
-    # P9: 미라벨 파일 안에 다른 _id로 다시 들어 있는 라벨 샷 (시각+품목이 같으면 같은 기록)
-    key = set(zip(labeled["ts"], labeled["PART_NAME"]))
-    df["dup_of_labeled"] = [k in key for k in zip(df["ts"], df["PART_NAME"])]
+    # P9: 미라벨 파일 안에 다른 _id로 다시 들어 있는 라벨 샷. 샷(품목+시각) 단위로 본다:
+    # 같은 샷의 LH·RH는 공정값이 같으므로, 라벨에 한쪽만 있어도 미라벨의 다른 쪽까지 누수다.
+    key = set(zip(labeled["product"], labeled["ts"]))
+    df["dup_of_labeled"] = [k in key for k in zip(df["product"], df["ts"])]
+    # P9 점검: 품목·시각이 같다고 지운 행이 정말 같은 샷인지 공정값으로 확인 (절환 위치 포함 25개, RPM은 양쪽 모두 P5 보정 후)
+    cols = FEATS + ["Switch_Over_Position"]
+    dup = df[df["dup_of_labeled"]]
+    lab = labeled.drop_duplicates(["product", "ts"]).set_index(["product", "ts"])[cols]
+    ref = lab.reindex(pd.MultiIndex.from_frame(dup[["product", "ts"]]))
+    assert np.isclose(dup[cols].to_numpy(float), ref.to_numpy(float)).all(), \
+        "샷(품목·시각)은 같은데 공정값이 다른 미라벨 행이 있음 — 수동 확인 필요"
     df["usable"] = df["setting_ok"] & ~df["invalid_cycle"] & ~df["dup_of_labeled"]
     return df.reset_index(drop=True)
 
@@ -106,5 +128,5 @@ def to_shots(rows: pd.DataFrame) -> pd.DataFrame:
             "setting": ("setting", "first"), "setting_ok": ("setting_ok", "all"),
             "lots": ("lot", lambda s: ";".join(sorted(set(s))))}
     if "y" in rows:
-        agg |= {"y": ("y", "max"), "n_bad_parts": ("y", "sum"), "label_source": ("label_source", "first")}
+        agg |= {"y": ("y", "max"), "n_bad_parts": ("y", "sum")}
     return rows.groupby(key).agg(**agg).reset_index()
