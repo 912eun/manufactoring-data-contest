@@ -16,7 +16,7 @@ python run_simulator.py    # 4.2~4.5 가상 사출기 (단계별: --step calibra
 | `run_factors.py` | 습도 로트 위험, 생산지시 교체 직후 급변, 물리식 회귀 |
 | `run_simulator.py` | history matching → 가상 150일 모델 적용·정책 → Recall → 실측 전이 평가 → 설정 구간 → 센서 → 경보 규칙 |
 | `src/world/` | 월드 모델(`model.py` 초기 모델, `v4.py`~`v10.py` 구성 요소가 차례로 쌓임), 공정 흐름 통합(`data.py`), 외부 요소(`factors.py`, `factors2.py`, `lot_risk.py`), 현실성 판정(`jumps2.py`) |
-| `src/simulator/` | 불량 메커니즘(`mechanism.py`), 파라미터 사전 범위(`priors.py`), 제품 프로필(`profile.py`), 하루 실행(`day.py`), 검사 정책(`policies.py`), 탐지 모델 등록(`detectors.py`), history matching(`history_match.py`), 시험장(`testbed.py`, `testbed_recall.py`), 실측 평가(`real_eval.py`), 설정 구간(`regime.py`), 센서(`sim_dataset.py`, `sim_model.py`, `sensor_sensitivity.py`), 물리식(`physics.py`), 로트 분포(`lot_dispersion.py`) |
+| `src/simulator/` | 불량 메커니즘(`mechanism.py`), 파라미터 사전 범위(`priors.py`), 제품 프로필(`profile.py`), 하루 실행(`day.py`), 검사 정책(`policies.py`), 탐지 모델 등록(`detectors.py`), history matching(`history_match.py`), 시험장(`testbed.py`, `testbed_recall.py`), 실측 평가(`real_eval.py`), 설정 구간(`regime.py`), 센서(`sim_dataset.py`, `sim_model.py`, `sensor_sensitivity.py`), 물리식(`physics.py`), 로트 분포 목표 재현(`lot_dispersion.py`) |
 
 ## 보고서 절과 실행 단계·결과 파일
 
@@ -28,8 +28,9 @@ python run_simulator.py    # 4.2~4.5 가상 사출기 (단계별: --step calibra
 | 4.1③ 물리식 모델의 가스 경고 | `run_simulator.py --step transfer` | `simulator/phys_e1_by_reason.csv` |
 | 4.2.1 월드 모델 | `run_world.py` | `world/v10/ckpt/iter_2000.pt`, `world/v10/split_select.csv` |
 | 4.2.2 history matching (400 → 156조합) | `run_simulator.py --step calibrate` | `simulator/v5/hm_all.csv`, `hm_accepted.csv`, `hm_summary.csv` |
+| 4.2.2 로트 불량률 분포 목표 재현 (보정 결과, 검증 아님) | `run_simulator.py --step calibrate` | `simulator/lot_dispersion.csv` |
 | 4.2.3 흔들림·구분 점수·급변 건수 | `run_world.py` | `world/jumps/compare_dev.csv` |
-| 4.2.3 가상 로트 불량률·로트 간 퍼짐, 물리 관계 | `run_simulator.py --step realism` | `simulator/lot_dispersion.csv`, `simulator/physics_world.csv` |
+| 4.2.3 생성 공정값의 물리 관계 | `run_simulator.py --step realism` | `simulator/physics_world.csv` |
 | 4.3.2 가상 150일 유형별 검출·ARL0 | `run_simulator.py --step testbed` | `simulator/wm_v5_models.csv`, `wm_v5_arl.csv` |
 | 4.3.2 Recall@검사비율 | `run_simulator.py --step recall` | `simulator/simae_wm_recall.csv` |
 | 4.3.3 가상 학습 모델의 실측 성능 | `run_simulator.py --step transfer` | `simulator/e1_falsealarm.csv`, `e1_by_reason.csv`, `e2_inject.csv` |

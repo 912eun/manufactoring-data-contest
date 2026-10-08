@@ -3,8 +3,9 @@
 
 단계 (기본: 전부 순서대로)
   calibrate  4.2.2 제품 프로필 + history matching (사전 400조합 → 실측과 모순 없는 156조합)   outputs/simulator/v5/
-             이미 결과가 있으면 건너뜀 (--recalibrate이면 다시, 8코어 약 1시간)
-  realism    4.2.3 가상 로트 불량률 분포, 생성 공정값의 물리 관계                          lot_dispersion.csv, physics_world.csv
+             + 로트 불량률 분포의 보정 목표 재현                                           lot_dispersion.csv
+             이미 결과가 있으면 history matching은 건너뜀 (--recalibrate이면 다시, 8코어 약 1시간)
+  realism    4.2.3 생성 공정값의 물리 관계 (보정에 쓰지 않은 지표)                         physics_world.csv
   testbed    4.3.2·4.5.1 가상 150일: 유형별 검출·ARL0·검사 정책 P0~P4                     wm_v5_{models,arl,gain,policies}.csv
   recall     4.3.2 가상 150일 Recall@검사비율                                              simae_wm_recall*.csv
   transfer   4.3.3 실측 평가(양품 오경보·실제 불량·실측 세션 고장 주입), 4.1③ 물리식 모델 가스 경고   e1_*.csv, e2_inject.csv, phys_e1_*.csv
@@ -28,11 +29,12 @@ def calibrate(recalibrate: bool) -> None:
         profile.main()
     if recalibrate or not (OUT / "v5" / "hm_accepted.csv").exists():
         history_match.main()
+    from src.simulator import lot_dispersion
+    lot_dispersion.main()                                             # 보정 목표 재현 (검증 아님)
 
 
 def realism() -> None:
-    from src.simulator import lot_dispersion, physics
-    lot_dispersion.main()
+    from src.simulator import physics
     physics.world_check()
 
 
