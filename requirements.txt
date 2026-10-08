@@ -10,3 +10,6 @@ matplotlib==3.10.8
 torch==2.14.1
 # SHAP 해석(run_shap.py)만 필요
 shap==0.52.0
+# 보고서 4장 가상 사출기(run_world.py, run_factors.py, run_simulator.py)만 필요
+scipy==1.15.3
+statsmodels==0.14.4
