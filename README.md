@@ -13,7 +13,7 @@ pip install torch --index-url https://download.pytorch.org/whl/cpu   # (선택) 
 pip install -r requirements.txt
 ```
 
-- `torch`는 오토인코더(`run_autoencoder.py`, `run_final.py`, `run_shap.py`)와 가상 사출기(`run_world.py`, `run_simulator.py`)에, `shap`은 `run_shap.py`에, `scipy`·`statsmodels`는 가상 사출기(`run_world.py`, `run_factors.py`, `run_simulator.py`)에만 필요합니다. 전처리·분할·`run_eval.py`만 돌릴 때는 없어도 됩니다.
+- `torch`는 오토인코더(`run_autoencoder.py`, `run_final.py`, `run_shap.py`)와 가상 사출기(`run_world.py`, `run_factors.py`, `run_simulator.py`)에, `shap`은 `run_shap.py`에, `scipy`·`statsmodels`는 가상 사출기(`run_world.py`, `run_factors.py`, `run_simulator.py`)에만 필요합니다. 전처리·분할·`run_eval.py`만 돌릴 때는 없어도 됩니다.
 
 ## 실행
 
@@ -32,11 +32,14 @@ python run_final.py --target provided   # (점수 확인) 제공 라벨 기간 �
 python run_shap.py         # (해석) 최종 순위 모델 SHAP → outputs/shap/
 python build_merged.py     # (선택) 병합데이터셋: 대회 파일 + 원본 메타 열, 외삽셋 → outputs/merged/
 python run_world.py        # (보고서 4장) 정상 공정값 월드 모델: 같은 공장 사출기 13대로 학습 + 현실성 판정 → outputs/world/ (학습 수 시간, 체크포인트가 있으면 건너뜀)
+python run_world.py --retrain   # 체크포인트가 있어도 처음부터 다시 학습
 python run_factors.py      # (보고서 4장) 공정값 밖 요인: 습도 로트 위험, 생산지시 교체 직후 급변, 물리식 회귀 → outputs/factors/
 python run_simulator.py    # (보고서 4장) 가상 사출기: history matching → 모델 적용·검사 정책 → 실측 전이 → 센서 → 경보 규칙 → outputs/simulator/
+python run_simulator.py --step calibrate --step testbed   # 고른 단계만 실행 (calibrate|realism|testbed|recall|transfer|regime|sensors|rules, 절별 결과는 docs/10)
+python run_simulator.py --recalibrate   # history matching 결과가 있어도 다시 계산 (8코어 약 1시간. 결과가 있으면 calibrate는 건너뜀)
 ```
 
-- **데이터 위치:** 레포 안 `dataset/`을 기본으로 씁니다(환경변수 `MFG_DATA_DIR` → 레포 안 `dataset/` → 레포 옆 `../dataset/` 순서). GitHub 100MB 제한 때문에 `unlabeled_data.csv`와 KAMP #56 원본은 `.csv.gz`로만 올라가 있고, 코드가 압축본을 그대로 읽습니다(`src/config.data_file`).
+- **데이터 위치:** 레포 안 `dataset/`을 기본으로 씁니다(환경변수 `MFG_DATA_DIR` → 레포 안 `dataset/` → 레포 옆 `../dataset/` 순서). GitHub 100MB 제한 때문에 `unlabeled_data.csv`는 `.csv.gz`로만 올라가 있고, 코드가 압축본을 그대로 읽습니다(`src/config.data_file`).
 - **필요한 파일:** KAMP 원본 `labeled_data.csv`, `unlabeled_data.csv`, `moldset_labeled.csv`와 대회 파일 `moldset_{labeled,unlabeled}_{cn7,rg3}.csv`. 대회 규정상 원본 사용이 허용됨을 확인했습니다.
 - **실행 시 하는 일:**
   - 대회 파일과 원본의 연결을 검증합니다.
