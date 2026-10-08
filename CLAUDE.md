@@ -17,7 +17,7 @@
 - 결과를 보고할 땐 가이드 §4(보고 형식)에 맞춰 [평가 설정]/[결과]/[한계]를 항상 포함한다.
 - 안티패턴 표(가이드 §3)에 걸리는 게 보이면 즉시 멈추고 알린다.
 - 새 모델·앙상블의 점수 함수는 샷마다 독립이어야 한다(같은 샷 = 같은 점수). 정규화·순위·가중 기준은 학습 fold에서만 정한다. 자세한 이유는 `src/models.py` 맨 위 설명.
-- 새 실험 모델은 `src/models.py`에 fit 함수로 추가하고 `VARIANTS`에 등록한 뒤 `python run_eval.py --models 이름`으로 실행한다(결과는 `outputs/eval_variants/`, 판정 분할 표도 출력). 기본 `MODELS`에는 넣지 않는다(순열 검정 난수 때문에 기존 모델의 p값이 바뀔 수 있음).
+- 새 실험 모델은 `src/models.py`에 fit 함수로 추가하고 `VARIANTS`에 등록한 뒤 `python run_eval.py --models 이름`으로 실행한다(결과는 `outputs/eval_variants/`, 판정 분할 표도 출력). 기본 `MODELS`(LightGBM·CatBoost·RF, 결과 `outputs/eval/`는 보고서 표의 출처)에는 넣지 않는다. 순열 p는 난수 없이 정확 계산하므로 모델 구성이 바뀌어도 다른 모델의 p값은 그대로다.
 
 ## 데이터·코드 위치 (레포)
 

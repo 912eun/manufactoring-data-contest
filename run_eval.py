@@ -7,12 +7,14 @@ outputs/splits/의 분할 파일만 읽어 fold마다 학습·예측하고, src/
 - 입력: 24개 공정값 (src/config.FEATS). 학습 fold 안에서만 표준화.
   --drop-rpm: Average_Screw_RPM을 뺀 23개로 학습·평가 (결과는 outputs/eval_no_rpm/).
   외삽 기간 일부(CN7 11/03, RG3 전체)는 이 값이 정밀도 손실로 학습 범위 밖이라 24개 입력의 외삽 점수는 왜곡될 수 있다.
+- 모델: src/models.MODELS (LightGBM·CatBoost = 보고서 2.2 베이스라인, RF = 2.1.1 가이드북 방식 재현).
+  오토인코더(최종 모델)는 run_autoencoder.py에서 따로 평가한다.
 - 학습 쪽 불량이 0인 fold의 지도학습 모델은 판정보류로 건너뛴다.
-- catboost_joint: 다른 제품의 샷을 학습에 더한다. forward에서는 평가 블록 시작 이전 샷만.
 - 지표 부록 ①: 제공 라벨 기간의 평가 블록은 그날 전체 생산 샷(정제된 미라벨 포함) 기준 Recall@k도 계산한다.
-- --models: 실험 모델(src/models.VARIANTS)이나 기본 모델을 이름으로 골라 돌린다. 예: --models lightgbm,iforest,lgbm_iforest
-  결과는 outputs/eval_variants/<이름_이름>/에 따로 저장하고 판정 분할 표(src/metrics.judge)도 출력한다.
-  기본 실행(outputs/eval/)에 넣지 않는 이유는 src/models.py의 VARIANTS 위 주석.
+- 판정 분할 표(src/metrics.judge)를 함께 출력한다.
+- --models: 실험 모델(src/models.VARIANTS)이나 기본 모델을 이름으로 골라 돌린다. 예: --models lightgbm,rf
+  결과는 outputs/eval_variants/<이름_이름>/에 따로 저장한다. 기본 실행(outputs/eval/)과 나누는 이유는
+  src/models.py의 VARIANTS 위 주석.
 결과: outputs/eval/{predictions, fold_metrics, summary, production_denominator}.csv
 """
 import argparse
@@ -43,36 +45,22 @@ KEEP = ["shot_id", "product", "ts", "order_idx", "block_id", "y", "event_id", "s
 def run_folds(shots: pd.DataFrame, unl: pd.DataFrame, feats: list[str], models: dict = MODELS):
     fold_rows, preds_all, prod_rows = [], [], []
     idx = shots.set_index("shot_id")
-    keep = KEEP
     for prod in ("CN7", "RG3"):
         sp = pd.read_csv(OUT_DIR / "splits" / f"splits_{prod}.csv")
         for (split, fold), g in sp.groupby(["split", "fold"], sort=False):
             tr = idx.loc[g.loc[g["role"] == "train", "shot_id"]].reset_index()
             te = idx.loc[g.loc[g["role"] == "test", "shot_id"]].reset_index()
-            t0 = te["ts"].min()
             for name, (fit, supervised) in models.items():
-                if name == "catboost_joint":
-                    other = shots[shots["product"] != prod]
-                    if split == "forward":
-                        other = other[other["ts"] < t0]
-                    trj = pd.concat([tr, other], ignore_index=True)
-                    if supervised and trj["y"].sum() == 0:
-                        continue
-                    model = fit(trj, trj["y"].to_numpy(), feats, product=trj["product"].to_numpy())
-                    score = model(te, te["product"].to_numpy())
-                    train_bad = int(trj["y"].sum())
-                else:
-                    if supervised and tr["y"].sum() == 0:
-                        continue  # 판정보류: 학습 불량 0
-                    model = fit(tr, tr["y"].to_numpy(), feats)
-                    score = model(te)
-                    train_bad = int(tr["y"].sum())
-                pr = te[keep].assign(split=split, fold=fold, model=name, score=score)
+                if supervised and tr["y"].sum() == 0:
+                    continue  # 판정보류: 학습 불량 0
+                model = fit(tr, tr["y"].to_numpy(), feats)
+                score = model(te)
+                pr = te[KEEP].assign(split=split, fold=fold, model=name, score=score)
                 preds_all.append(pr)
-                fold_rows.append({"product": prod, "split": split, "fold": fold, "model": name, "train_bad": train_bad,
-                                  **M.fold_metrics(pr)})
+                fold_rows.append({"product": prod, "split": split, "fold": fold, "model": name,
+                                  "train_bad": int(tr["y"].sum()), **M.fold_metrics(pr)})
                 # 지표 부록 ①: 보간 평가 블록은 모두 제공 기간이라 그날 전체 생산 샷 기준으로도 계산
-                if split != "group5" and name != "catboost_joint":
+                if split != "group5":
                     days = te["ts"].dt.date.unique()
                     # 그날 생산 = 정제된 미라벨 샷 + 같은 날 다른 블록의 라벨 샷 (미라벨 파일에서는 라벨 중복으로 빠져 있음)
                     same_day = lambda d: d[(d["product"] == prod) & d["ts"].dt.date.isin(days) & ~d["ts"].isin(te["ts"])]
@@ -93,13 +81,8 @@ def run_external(shots: pd.DataFrame, ext: pd.DataFrame, feats: list[str], model
     for prod in ("CN7", "RG3"):
         tr, te_all = shots[shots["product"] == prod], ext[ext["product"] == prod]
         for name, (fit, _) in models.items():
-            if name == "catboost_joint":
-                model = fit(shots, shots["y"].to_numpy(), feats, product=shots["product"].to_numpy())
-                score_all = model(te_all, te_all["product"].to_numpy())
-                train_bad = int(shots["y"].sum())
-            else:
-                score_all = fit(tr, tr["y"].to_numpy(), feats)(te_all)
-                train_bad = int(tr["y"].sum())
+            score_all = fit(tr, tr["y"].to_numpy(), feats)(te_all)
+            train_bad = int(tr["y"].sum())
             pr_all = te_all[KEEP].assign(split="external", model=name, score=score_all)
             for blk, pr in pr_all.groupby("block_id"):
                 pr = pr.assign(fold=f"ext_b{blk}")
@@ -150,13 +133,8 @@ def main() -> None:
     print(f"\n입력 {len(feats)}개" + (" (Average_Screw_RPM 제외)" if drop_rpm else ""))
     print("[해석] forward가 주 평가. group5 ≫ forward/block_out이면 시기 누수 신호 (가이드 §2). "
           "external은 외삽 최종 확인용으로 모델 선택에 쓰지 않는다. 보고 형식은 [평가 설정]/[결과]/[한계] (가이드 §4).")
-    if args.models:
-        print("\n[판정 분할] CN7 block_out, RG3 forward, Recall@10% 순열 p < 0.05 (결과 보기 전 고정)")
-        print(M.judge(summary).round(3).to_string(index=False))
-        fb = fold_df[(fold_df["model"] == "lgbm_iforest") & (fold_df["train_bad"] == 0)]
-        if len(fb):
-            print("\n[lgbm_iforest] 학습 불량 0건이라 IF 단독으로 대체된 fold:",
-                  ", ".join(f"{r.product} {r.split} {r.fold}" for r in fb.itertuples()))
+    print("\n[판정 분할] CN7 block_out, RG3 forward, Recall@10% 순열 p < 0.05 (결과 보기 전 고정)")
+    print(M.judge(summary).round(3).to_string(index=False))
     print(f"\n결과 저장: {out}")
 
 

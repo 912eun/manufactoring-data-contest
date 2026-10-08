@@ -6,6 +6,7 @@
 
 후보 (실행 전에 고정): 기준 기간 {30d, 60d, all} × 입력 {all24, cycle15, temp9} × 점수 {raw, adaptive} = 18개
   참고 행(후보 아님): ae_prev_cycle13_30d_adaptive = 이전 작업(10/01)의 주 설정. 외삽을 보고 고른 설정이라 후보에서 뺀다.
+    run_final.py CN7 경보 모델의 설정이며, 그 선택 근거(보간 양품 경고율·불량 경고 수)가 alarms.csv의 이 행이다.
   cycle15 = 24개 - 온도 9개. prev_cycle13 = cycle15 - Clamp_Open_Position, Average_Screw_RPM.
 선택 규칙 (실행 전에 고정): 제품별로 보간 fold의 found@10% 합 → found@20% 합 → AP 평균이 큰 쪽.
   CN7은 forward에 불량이 없어 block_out(10/16 블록, 과거 기준이라 사실상 forward), RG3는 forward로 고른다.
@@ -14,7 +15,7 @@
         group5는 평가 샷이 시간상 흩어져 과거 기준을 정의할 수 없어 뺀다.
   외삽: 제품별 외삽 시작 이전 D일로 한 번 학습한 모델로 외삽 블록을 점수화 (fold = 외삽 블록).
   적응형 점수의 판정보류(세션 시작 약 20샷)는 순위에서 비율 1.0(평소 수준)으로 두고, 그 샷·불량 수를 따로 적는다.
-기준선: 무작위(상수 점수), startup_rule(세션 첫 20샷), speed_rule, iforest (speed_rule·iforest는 run_eval과 같은 학습).
+기준선: 무작위(상수 점수). LightGBM·CatBoost와의 비교는 run_eval.py 결과(outputs/eval/)를 쓴다.
 결과: outputs/autoencoder/{fold_metrics, summary, selection, ranking, alarms, train_info}.csv, predictions.parquet
   ranking = 보간 후보 순위, selection = 제품별 선택 설정, alarms = 경보선 오탐률·공정 경보(보조 지표)
 """
@@ -25,12 +26,11 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 import numpy as np
 import pandas as pd
 
-from run_eval import KEEP, load_shots, run_external, run_folds
+from run_eval import KEEP, load_shots
 from src import metrics as M
 from src.autoencoder import ALARM_Q, ShotAE, adaptive_ratio, process_alarm, reference_shots
-from src.config import FEATS, OUT_DIR, PRODUCTS, STARTUP_SHOTS
+from src.config import FEATS, OUT_DIR, PRODUCTS
 from src.features import production_stream, recording_resolution
-from src.models import MODELS
 
 TEMPS = ["Barrel_Temperature_1", "Barrel_Temperature_2", "Barrel_Temperature_3", "Barrel_Temperature_4",
          "Barrel_Temperature_5", "Barrel_Temperature_6", "Hopper_Temperature", "Mold_Temperature_3",
@@ -121,7 +121,6 @@ def ae_predictions(units, cache, stream, allowed=None):
         key = pd.MultiIndex.from_frame(te[["product", "ts"]])
         base = te[KEEP].assign(split=split, fold=fold, pos_in_session=pos.reindex(key).to_numpy())
         preds.append(base.assign(model="random", score=0.0))
-        preds.append(base.assign(model="startup_rule", score=(base["pos_in_session"] < STARTUP_SHOTS).astype(float)))
         for name, pname, iname, smode, _ in configs():
             sc = cache.get((prod, t0, pname, iname))
             if sc is None or (allowed is not None and name not in allowed[prod]):
@@ -132,16 +131,6 @@ def ae_predictions(units, cache, stream, allowed=None):
             preds.append(base.assign(model=name, score=score.to_numpy(), withheld=s["ratio"].isna().to_numpy(),
                                      exceed=s[f"exceed_{smode}"].to_numpy(), alarm=s[f"alarm_{smode}"].to_numpy()))
     return pd.concat(preds, ignore_index=True)
-
-
-def baselines(shots, ext):
-    """speed_rule·iforest: run_eval과 같은 학습(보간 = 학습 fold 양품, 외삽 = 제공 기간 라벨 전체 양품)."""
-    unl = pd.read_parquet(OUT_DIR / "data" / "unlabeled_shots.parquet")
-    models = {k: MODELS[k] for k in ("speed_rule", "iforest")}
-    _, p1, _ = run_folds(shots, unl, FEATS, models)
-    _, p2 = run_external(shots, ext, FEATS, models)
-    p = pd.concat([p1[p1["split"].isin(SPLITS)], p2], ignore_index=True)
-    return p
 
 
 def fold_table(preds):
@@ -184,13 +173,12 @@ def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     shots, ext = load_shots("labeled"), load_shots("external")
     stream = production_stream()
-    base = baselines(shots, ext)
 
     # 1단계 보간: 후보 전부 학습·평가 → 보간 점수만으로 제품별 선택
     units = interp_units(shots)
     jobs = [(u[0], u[4], p, i) for u in units for p in PERIODS for i in INPUTS]
     cache, info = fit_all(stream, jobs)
-    preds = pd.concat([ae_predictions(units, cache, stream), base[base["split"] != "external"]], ignore_index=True)
+    preds = ae_predictions(units, cache, stream)
     ranking = pd.concat([select(fold_table(preds), p) for p in PRODUCTS], ignore_index=True)
     ranking.to_csv(OUT / "ranking.csv", index=False)
     chosen = ranking[ranking["rank"] == 1][["product", "model", "found10", "found20", "AP", "bad_shots"]]
@@ -202,8 +190,7 @@ def main() -> None:
     ext_units = external_units(ext)
     jobs = [(u[0], u[4], cfg[m][1], cfg[m][2]) for u in ext_units for m in allowed[u[0]]]
     cache_ext, info_ext = fit_all(stream, jobs)
-    preds = pd.concat([preds, ae_predictions(ext_units, cache_ext, stream, allowed),
-                       base[base["split"] == "external"]], ignore_index=True)
+    preds = pd.concat([preds, ae_predictions(ext_units, cache_ext, stream, allowed)], ignore_index=True)
     pd.concat([info, info_ext], ignore_index=True).to_csv(OUT / "train_info.csv", index=False)
 
     preds.to_parquet(OUT / "predictions.parquet", index=False)
@@ -215,7 +202,7 @@ def main() -> None:
 
     pd.set_option("display.width", 250)
     print("\n[선택: 보간 점수만]\n" + chosen.to_string(index=False))
-    show = set(chosen["model"]) | {"ae_prev_cycle13_30d_adaptive", "random", "startup_rule", "speed_rule", "iforest"}
+    show = set(chosen["model"]) | {"ae_prev_cycle13_30d_adaptive", "random"}
     cols = ["product", "split", "model", "bad_shots", "events", "recall@10%", "recall@10%_CI", "recall@20%",
             "event_recall@10%", "AP_mean", "AUROC_mean", "perm_p@10%"]
     print(summary[summary["model"].isin(show)][cols].round(3).to_string(index=False))

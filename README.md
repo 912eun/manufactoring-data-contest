@@ -8,9 +8,9 @@
 pip install -r requirements.txt
 python run_preprocess.py   # 전처리 → outputs/data/
 python run_splits.py       # 평가 분할 3종 → outputs/splits/
-python run_eval.py         # 모델 7종 보간 평가 + 외삽 확인 → outputs/eval/ (약 1분)
+python run_eval.py         # LightGBM·CatBoost·RF 보간 평가 + 외삽 확인 + 판정 분할 표 → outputs/eval/ (약 1분)
 python run_eval.py --drop-rpm   # (보조) Average_Screw_RPM 제외 23개 입력으로 같은 평가 → outputs/eval_no_rpm/
-python run_eval.py --models lightgbm,iforest,lgbm_iforest   # 실험 모델만 골라 평가 + 판정 분할 표 → outputs/eval_variants/
+python run_eval.py --models 이름,이름   # (실험) src/models.VARIANTS에 등록한 모델만 골라 평가 → outputs/eval_variants/
 python run_autoencoder.py  # 샷 단위 오토인코더(PyTorch): 보간으로 설정 선택 + 외삽 확인 → outputs/autoencoder/ (8코어 약 15분)
 python run_final.py        # 최종 모델: 입력 검문 + 불량률 대응표 + AE 학습·저장 + 외삽 기간 예측 파일 → outputs/final/ (약 10분)
 python run_shap.py         # (해석) 최종 순위 모델 SHAP → outputs/shap/
@@ -44,10 +44,10 @@ python build_merged.py     # (선택) 병합데이터셋: 대회 파일 + 원본
 │   ├── cleaning.py        대상 한정·라벨/외삽 분리(P2~P3), RPM 보정(P5), 제외 플래그(P6~P9), 점검(P10), 파생(P12), 샷 묶기(P13)
 │   ├── gate.py            운영용 입력 검문 input_gate (점수화 전에 학습 범위 밖 기록 거르기)
 │   ├── splits.py          샷 표(블록·사건·가동 초기), 분할 3종, assert_no_leak, fold 요약
-│   ├── models.py          기준선·모델 7종 (고정 하이퍼파라미터, 학습 fold 안 표준화). 새 모델은 MODELS에 추가
+│   ├── models.py          LightGBM·CatBoost(2.2 베이스라인), RF(2.1.1 가이드북 재현). 고정 하이퍼파라미터. 실험 모델은 VARIANTS에 추가
 │   ├── features.py        상대 특징 rolling_rz (팀원 _rz 수정본, 기본 입력에는 미포함), 생산 흐름 production_stream
 │   ├── autoencoder.py     샷 단위 오토인코더(PyTorch), 과거 기준 샷, 적응형 비율, 공정 경보
-│   └── metrics.py         평가 지표: Recall@k(동점 기대값), Wilson CI, 사건 Recall, Lift, AP/AUROC, 원형 순열 p, 불량률 보정 Precision
+│   └── metrics.py         평가 지표: Recall@k(동점 기대값), Wilson CI, 사건 Recall, Lift, AP/AUROC, 원형 순열 p(모든 이동 정확 계산), 불량률 보정 Precision
 ├── docs/
 │   ├── 01_preprocessing.md        전처리 단계 P1~P13, "세팅"이란, 저장 파일, 운영 검문
 │   ├── 02_data_audit.md           측정 단위·기록 형식 감사 (RPM ×10, 배압, 0값 행, 세팅 불일치)
@@ -96,8 +96,8 @@ python build_merged.py     # (선택) 병합데이터셋: 대회 파일 + 원본
 
 ## 새 모델을 비교하려면
 
-1. `src/models.py`에 `fit(X_train, y_train, feats) → score(X)` 형식의 함수를 만들고 `MODELS`에 추가합니다.
-2. `python run_eval.py`를 실행합니다. 같은 분할, 같은 지표, 같은 기준선으로 `outputs/eval/summary.csv`에 결과가 나옵니다.
+1. `src/models.py`에 `fit(X_train, y_train, feats) → score(X)` 형식의 함수를 만들고 `VARIANTS`에 추가합니다.
+2. `python run_eval.py --models 이름`을 실행합니다. 같은 분할, 같은 지표로 `outputs/eval_variants/이름/summary.csv`에 결과가 나옵니다. 순열 p는 정확 계산이라 함께 돌리는 모델 구성과 무관합니다.
 3. 하이퍼파라미터는 결과를 보기 전에 정합니다. 결과를 보고 고르면 평가가 낙관적이 됩니다(가이드 §3).
 4. forward를 중심으로 보고, block_out과 순열 p를 함께 봅니다. 보고는 [평가 설정]/[결과]/[한계] 형식으로 합니다.
 
