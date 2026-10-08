@@ -14,7 +14,7 @@
   rules      4.5.2 세션 중간 설정 변경 직후 경보                                          wm_v5_conditions.csv
 결과 위치: outputs/simulator/
 """
-import sys
+import argparse
 
 from src.config import OUT_DIR
 
@@ -79,9 +79,8 @@ def main(steps=None, recalibrate: bool = False) -> None:
 
 
 if __name__ == "__main__":
-    args = sys.argv[1:]
-    picked = [args[i + 1] for i, a in enumerate(args) if a == "--step" and i + 1 < len(args)]
-    bad = [s for s in picked if s not in STEPS]
-    if bad:
-        sys.exit(f"알 수 없는 단계: {bad}. 가능한 단계: {STEPS}")
-    main(picked or None, "--recalibrate" in args)
+    ap = argparse.ArgumentParser(description="보고서 4.2~4.5 가상 사출기 (단계별 결과: docs/10_simulator.md)")
+    ap.add_argument("--step", action="append", choices=STEPS, help="실행할 단계. 여러 번 줄 수 있음 (기본: 전부 순서대로)")
+    ap.add_argument("--recalibrate", action="store_true", help="결과가 있어도 제품 프로필·history matching을 다시 계산")
+    args = ap.parse_args()
+    main(args.step, args.recalibrate)

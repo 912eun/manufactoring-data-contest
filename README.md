@@ -8,21 +8,22 @@ Python 3.13.5에서 실행을 확인했습니다. 레포 폴더에서 가상환�
 
 ```bash
 python -m venv .venv
-.venv\Scripts\activate          # Windows (macOS·Linux: source .venv/bin/activate)
+source .venv/Scripts/activate   # Windows Git Bash (PowerShell: .venv\Scripts\Activate.ps1, cmd: .venv\Scripts\activate.bat, macOS·Linux: source .venv/bin/activate)
 pip install torch --index-url https://download.pytorch.org/whl/cpu   # (선택) GPU 없으면 CPU 버전 torch 먼저
 pip install -r requirements.txt
 ```
 
 - `torch`는 오토인코더(`run_autoencoder.py`, `run_final.py`, `run_shap.py`)와 가상 사출기(`run_world.py`, `run_factors.py`, `run_simulator.py`)에, `shap`은 `run_shap.py`에, `scipy`·`statsmodels`는 가상 사출기(`run_world.py`, `run_factors.py`, `run_simulator.py`)에만 필요합니다. 전처리·분할·`run_eval.py`만 돌릴 때는 없어도 됩니다.
+- PowerShell에서 `Activate.ps1`이 실행 정책 때문에 막히면 `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`를 한 번 실행합니다.
 
 ## 실행
 
-모든 명령은 레포 폴더(`README.md`가 있는 곳)에서 실행합니다. 위에서부터 순서대로 돌리면 됩니다. 앞 단계의 `outputs/`를 다음 단계가 읽습니다.
+모든 명령은 레포 폴더(`README.md`가 있는 곳)에서 실행합니다. 위에서부터 순서대로 돌리면 됩니다. 앞 단계의 `outputs/`를 다음 단계가 읽습니다. 각 스크립트의 옵션은 `--help`로 볼 수 있습니다.
 
 ```bash
 python run_preprocess.py   # 전처리 → outputs/data/
 python run_splits.py       # 평가 분할 3종 → outputs/splits/
-python run_1_figures.py    # (보고서 1장) EDA 그림 6장 → outputs/figures/
+python run_1_figures.py    # (보고서 1장) EDA 그림 8장 + 변수 순위 표(fig_1.5.4_variable_ranking.csv) → outputs/figures/
 python run_eval.py         # LightGBM·CatBoost·RF 보간 평가 + 외삽 확인 + 판정 분할 표 → outputs/eval/ (약 1분)
 python run_eval.py --drop-rpm   # (보조) Average_Screw_RPM 제외 23개 입력으로 같은 평가 → outputs/eval_no_rpm/
 python run_eval.py --models 이름,이름   # (실험) src/models.VARIANTS에 등록한 모델만 골라 평가 → outputs/eval_variants/
@@ -32,15 +33,21 @@ python run_final.py --target provided   # (점수 확인) 제공 라벨 기간 �
 python run_shap.py         # (해석) 최종 순위 모델 SHAP → outputs/shap/
 python build_merged.py     # (선택) 병합데이터셋: 대회 파일 + 원본 메타 열, 외삽셋 → outputs/merged/
 python run_world.py        # (보고서 4장) 정상 공정값 월드 모델: 같은 공장 사출기 13대로 학습 + 현실성 판정 → outputs/world/ (학습 수 시간, 체크포인트가 있으면 건너뜀)
-python run_world.py --retrain   # 체크포인트가 있어도 처음부터 다시 학습
+python run_world.py --retrain   # 결과·체크포인트가 있어도 공정 흐름 통합부터 다시 만들고 학습
 python run_factors.py      # (보고서 4장) 공정값 밖 요인: 습도 로트 위험, 생산지시 교체 직후 급변, 물리식 회귀 → outputs/factors/
 python run_simulator.py    # (보고서 4장) 가상 사출기: history matching → 모델 적용·검사 정책 → 실측 전이 → 센서 → 경보 규칙 → outputs/simulator/
 python run_simulator.py --step calibrate --step testbed   # 고른 단계만 실행 (calibrate|realism|testbed|recall|transfer|regime|sensors|rules, 절별 결과는 docs/10)
-python run_simulator.py --recalibrate   # history matching 결과가 있어도 다시 계산 (8코어 약 1시간. 결과가 있으면 calibrate는 건너뜀)
+python run_simulator.py --recalibrate   # 제품 프로필·history matching 결과가 있어도 다시 계산 (프로세스 8개 고정, 8코어 약 1시간)
 ```
+
+- **단계 간 의존:** 보고서 4장만 재현할 때는 `run_preprocess.py` → `run_splits.py` → `run_world.py` → `run_factors.py` → `run_simulator.py`만 있으면 됩니다(`run_eval.py`·`run_autoencoder.py`·`run_final.py` 불필요. 시뮬레이터 안의 AE는 `outputs/simulator/`에 따로 학습·저장). `run_factors.py`는 `run_world.py` 1·2단계 결과(`outputs/world/shots.parquet`, `factors.parquet`)만 읽고, `run_simulator.py`는 월드 모델 체크포인트(`outputs/world/v10/ckpt/`)가 있어야 합니다.
+- **calibrate 단계:** 결과가 있으면 제품 프로필·history matching은 건너뛰고, 로트 불량률 분포(`lot_dispersion`)만 매번 다시 계산합니다.
 
 - **데이터 위치:** 레포 안 `dataset/`을 기본으로 씁니다(환경변수 `MFG_DATA_DIR` → 레포 안 `dataset/` → 레포 옆 `../dataset/` 순서). GitHub 100MB 제한 때문에 `unlabeled_data.csv`는 `.csv.gz`로만 올라가 있고, 코드가 압축본을 그대로 읽습니다(`src/config.data_file`).
 - **필요한 파일:** KAMP 원본 `labeled_data.csv`, `unlabeled_data.csv`, `moldset_labeled.csv`와 대회 파일 `moldset_{labeled,unlabeled}_{cn7,rg3}.csv`. 대회 규정상 원본 사용이 허용됨을 확인했습니다.
+- **보고서 4장만 쓰는 외부 데이터** (레포 `dataset/external/`에 포함):
+  - `weather/ulsan_2020_hourly.csv`: 울산 2020년 시간별 기상(습도). 외부 요소 테이블과 습도 로트 위험에 사용(`src/world/factors.py`)
+  - `kamp56/data/InjectionMolding_Raw_Data.csv.gz`: KAMP의 다른 사출성형 데이터셋. 월드 모델 v9·v10에서 처음 보는 설비의 가동 시작 구간에 사용(`src/world/v9.py`). 설명은 같은 폴더 `guidebook.txt`
 - **실행 시 하는 일:**
   - 대회 파일과 원본의 연결을 검증합니다.
   - 단계별로 행을 제외하고, 그 수를 출력합니다.
@@ -53,7 +60,7 @@ python run_simulator.py --recalibrate   # history matching 결과가 있어도 �
 ```
 ├── run_preprocess.py      전처리 진입점
 ├── run_splits.py          평가 분할 진입점 (forward / block_out / group5, 누수 자기 검사)
-├── run_1_figures.py       보고서 1장 EDA 그림 (outputs/data/, outputs/splits/만 읽음)
+├── run_1_figures.py       보고서 1장 EDA 그림 (outputs/data/, outputs/splits/ + 1.6.3 그림용 원본 unlabeled_data.csv.gz)
 ├── run_eval.py            평가 진입점 (분할 파일만 읽어 fold마다 학습·예측 → 지표 요약, 외삽 확인)
 ├── run_autoencoder.py     오토인코더 평가 진입점 (과거 생산 샷으로 학습, 보간 점수로 설정 선택, 외삽 확인)
 ├── run_final.py           최종 모델 진입점 (제품별 AE를 제공 데이터 전체로 학습·저장, 예측 파일 생성)
@@ -64,6 +71,7 @@ python run_simulator.py --recalibrate   # history matching 결과가 있어도 �
 ├── run_simulator.py       보고서 4장 가상 사출기 진입점 (단계별 실행 --step, 절별 결과는 docs/10)
 ├── CLAUDE.md              Claude Code 작업 규칙 (평가 가이드 준수, 설계안 먼저 승인)
 ├── requirements.txt       실행 확인된 패키지 버전 (Python 3.13.5)
+├── dataset/               대회 파일, KAMP 원본(unlabeled_data는 .csv.gz), external/(4장용 기상·KAMP 다른 사출 데이터)
 ├── src/
 │   ├── config.py          경로·상수 (대상 설비, RPM 변경 시점, 세팅 지문, 입력 24열, 제외 열)
 │   ├── loading.py         원본 로딩(P1), 제공 라벨 판별, 대회 파일 ↔ 원본 재표준화 검증(P4)
@@ -141,4 +149,4 @@ summary = M.summarize(fold_df, preds)   # Recall@10/20/50%, 95% CI, 사건 Recal
 ## 아직 올리지 않은 것
 
 - 베이지안 모델 비교, 로트 단위 ERR 평가(로트 기록 누락으로 분모를 믿기 어려움)
-- 오늘 실험 스크립트(가동 초기 규칙, `_rz`, 견고성, 50샷 묶음, 순열 검정). 결과(이전 구성)는 `docs/04~05`, `docs/archive/`에 있습니다.
+- 초기 탐색 실험 스크립트(가동 초기 규칙, `_rz`, 견고성, 50샷 묶음, 순열 검정). 결과(이전 구성)는 `docs/04~05`, `docs/archive/`에 있습니다.

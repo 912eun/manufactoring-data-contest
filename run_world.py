@@ -8,7 +8,7 @@
 5. 현실성 판정      : 처음 보는 설비의 흔들림·구분 점수·급변 건수 → outputs/world/jumps/compare_dev.csv  (src/world/jumps2.py)
 학습(3·4)은 체크포인트가 이미 있으면 건너뜁니다(--retrain이면 다시 학습, 노트북 기준 수 시간). 난수 시드는 모듈 안에 고정.
 """
-import sys
+import argparse
 
 from src.config import OUT_DIR
 
@@ -31,4 +31,6 @@ def main(retrain: bool = False) -> None:
 
 
 if __name__ == "__main__":
-    main("--retrain" in sys.argv)
+    ap = argparse.ArgumentParser(description="보고서 4.2 정상 공정값 월드 모델")
+    ap.add_argument("--retrain", action="store_true", help="결과·체크포인트가 있어도 처음부터 다시 만들고 학습 (수 시간)")
+    main(ap.parse_args().retrain)

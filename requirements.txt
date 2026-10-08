@@ -6,7 +6,7 @@ pyarrow==24.0.0
 lightgbm==4.6.0
 catboost==1.2.10
 matplotlib==3.10.8
-# 오토인코더(run_autoencoder.py, run_final.py)만 필요. CPU 버전: pip install torch --index-url https://download.pytorch.org/whl/cpu
+# 오토인코더(run_autoencoder.py, run_final.py, run_shap.py)와 보고서 4장(run_world.py, run_factors.py, run_simulator.py)에 필요. CPU 버전: pip install torch --index-url https://download.pytorch.org/whl/cpu
 torch==2.14.1
 # SHAP 해석(run_shap.py)만 필요
 shap==0.52.0

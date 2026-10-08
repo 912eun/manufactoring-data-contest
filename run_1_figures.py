@@ -1,11 +1,15 @@
 """보고서 1장 EDA 그림 생성 진입점: python run_1_figures.py
 
-run_preprocess.py·run_splits.py가 만든 outputs/data/, outputs/splits/만 읽어 outputs/figures/에 PNG를 만든다.
+run_preprocess.py·run_splits.py가 만든 outputs/data/, outputs/splits/를 읽어 outputs/figures/에 PNG 8장을 만든다.
+(1.6.3 그림만 원본 unlabeled_data.csv.gz를 다시 읽는다.)
   fig_1.2.5_production_timeline.png  CN7·RG3 생산 구간, 전체와 라벨·외삽 기간 확대 (1.2.5)
   fig_1.4.1_setting_fingerprint.png  클램프 열림 위치 × 사출 시간 — 세팅 지문 (1.4.1)
   fig_1.4.2_drift_over_time.png      품목별 주요 공정값 일별 중앙값, 3~11월 (1.4.2)
+  fig_1.4.3_two_record_streams.png   두 기록 흐름 (1.4.3)
   fig_1.5.3_rpm_scale_change.png     평균 RPM 기록 배율 변경, 보정 전 원본 값 (1.5.3)
   fig_1.5.4_good_vs_defect.png       라벨 기간 양품·불량 분포, 품목별 차이 상위 4변수 (1.5.4)
+  fig_1.5.4_variable_ranking.csv     위 그림의 변수 순위 표
+  fig_1.6.3_unlabeled_waterfall.png  미라벨 단계별 행 수 (1.6.3)
   fig_1.7.4_defects_by_block.png     라벨 기간 블록별 샷 수와 불량 위치 (1.7.4)
 """
 import matplotlib
