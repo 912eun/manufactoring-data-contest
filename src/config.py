@@ -21,7 +21,7 @@ DATA_DIR = _data_dir()
 
 
 def data_file(name: str) -> Path:
-    """DATA_DIR 안의 파일 경로. 원본이 없으면 레포에 올린 압축본(name.gz)을 쓴다 (GitHub 100MB 제한)."""
+    """DATA_DIR 안의 파일 경로. .csv가 없으면 같은 위치의 .csv.gz를 읽는다."""
     path = DATA_DIR / name
     if not path.exists() and path.with_name(path.name + ".gz").exists():
         return path.with_name(path.name + ".gz")
