@@ -1,6 +1,6 @@
 # 예측 결과
 
-샷·부품 식별자와 생산 시각이 포함된 예측 CSV는 배포하지 않습니다. 데이터를 별도로 준비한 뒤 `python run_final.py`를 실행하면 `outputs/final/predictions_external_shots.csv`와 `predictions_external_parts.csv`가 생성됩니다.
+데이터를 준비한 뒤 `python run_final.py`를 실행하면 `outputs/final/predictions_external_shots.csv`와 `predictions_external_parts.csv`가 생성됩니다.
 
 | 열 | 의미 |
 |---|---|

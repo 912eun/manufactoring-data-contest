@@ -1,8 +1,11 @@
 # 디지털 트윈 기반 사출성형 불량 경보 프레임워크
 
-사출 공정의 이상 징후를 감지하고, 제한된 검사 인력으로 어떤 제품을 먼저 확인할지 결정하는 프로젝트입니다. 실측 데이터의 탐지 한계를 분석한 뒤, 가상 사출기에서 추가 센서와 검사 정책을 검증하는 흐름으로 구성했습니다.
+[![Python 3.13.5](https://img.shields.io/badge/Python-3.13.5-3776AB?style=flat&logo=python&logoColor=white)](https://www.python.org/)
+[![PyTorch](https://img.shields.io/badge/PyTorch-EE4C2C?style=flat&logo=pytorch&logoColor=white)](https://pytorch.org/)
+[![scikit-learn](https://img.shields.io/badge/scikit--learn-F7931E?style=flat&logo=scikitlearn&logoColor=white)](https://scikit-learn.org/)
+[![LightGBM](https://img.shields.io/badge/LightGBM-298E46?style=flat&logo=python&logoColor=white)](https://lightgbm.readthedocs.io/)
 
-이 문서는 정리된 `main` 브랜치를 기준으로 합니다. 원본 데이터와 행 단위 예측 파일은 배포하지 않으며, 실행에는 별도로 준비한 데이터가 필요합니다.
+사출 공정의 이상 징후를 감지하고, 제한된 검사 인력으로 어떤 제품을 먼저 확인할지 결정하는 프로젝트입니다. 실측 데이터의 탐지 한계를 분석한 뒤, 가상 사출기에서 추가 센서와 검사 정책을 검증하는 흐름으로 구성했습니다.
 
 ## 01. 문제와 데이터
 
@@ -102,7 +105,7 @@ pip install -r requirements.txt
 export MFG_DATA_DIR="/path/to/manufacturing-data"
 ```
 
-필요한 파일과 폴더 구성은 [데이터 준비](dataset/README.md)에 있습니다. 데이터와 행 단위 예측 결과는 저장소에 추가하지 않습니다. `.csv.gz`는 압축을 풀지 않고 읽을 수 있습니다.
+입력 파일과 폴더 구성은 [데이터 준비](dataset/README.md)를 참고하세요. `.csv.gz`는 압축을 풀지 않고 읽을 수 있습니다.
 
 ### 전처리·평가·최종 모델
 
@@ -171,6 +174,6 @@ python run_simulator.py --step calibrate --step testbed
 | `dataset/README.md` | 별도 데이터 준비 방법 |
 | `submission/README.md` | 로컬에서 생성하는 예측 파일의 열 설명 |
 
-`outputs/`는 실행할 때 생성하며, 원본 데이터·모델 체크포인트·행 단위 예측 파일은 배포물에 포함하지 않습니다.
+`outputs/`는 실행할 때 생성됩니다.
 
 데이터 출처는 대회 제공 사출성형 데이터, KAMP 사출성형기 AI 데이터셋 및 사출성형 예지보전 AI 데이터셋, [Open-Meteo Historical Weather](https://open-meteo.com/en/docs/historical-weather-api)입니다. 외부 기상·예지보전 자료는 가상 사출기 분석에 사용하며 실측 품질 모델의 평가와 구분합니다.
